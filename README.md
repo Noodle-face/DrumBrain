@@ -1,0 +1,145 @@
+# DrumBrain
+
+**Drum parts for people who don't play drums.**
+
+Play DrumBrain a guitar or bass riff, describe what you want in plain words, and it writes a drum part as MIDI. You can then keep refining it in conversation: "heavier", "half time in the second half", "crash on 1 and 3", "fills every 4 bars". The MIDI drops straight into EZdrummer 3, Superior Drummer, Addictive Drums, Steven Slate Drums or any DAW drum track.
+
+It's meant for getting **ideas and a solid starting point** quickly, not for album-ready programming.
+
+- 🎸 **Fits your riff.** Finds the tempo even if you drift off the click, hears where your notes land, and can lock the kick to your chugs.
+- 💬 **Talk to it.** A free local AI model (via [Ollama](https://ollama.com)) turns plain-English requests into drum settings. With no model installed, it still understands common phrases, and every button works.
+- 🧠 **Knows real grooves.** 41 built-in grooves across metal, punk, rock, pop, funk, hip-hop, electronic, reggae, Latin, jazz, blues and country, each explained in plain English.
+- 💡 **Suggests things.** Grooves that suit your riff ("your riff gallops, so try a galloping kick") and one-tap next steps after every take.
+- 🎧 **Borrows a feel from a song.** Point it at part of a song (say 1:32–1:50) and it picks the closest groove from its own library at that tempo. It never copies the song's drum part.
+- ▶️ **GUI with a player.** Chat, drum-grid view, playback along with your riff, takes you can rate 👍/👎 and go back to, MIDI export, saved sessions.
+- 🪶 **One small program.** Written in Go with no dependencies. Runs on Linux and Windows (macOS builds too).
+
+## Quick start
+
+### 1. Get DrumBrain
+
+Build from source (needs [Go](https://go.dev/dl/) 1.22 or newer):
+
+```sh
+git clone https://github.com/Noodle-face/DrumBrain
+cd DrumBrain
+go build -o drumbrain ./cmd/drumbrain      # Windows: go build -o drumbrain.exe ./cmd/drumbrain
+```
+
+`make dist` builds static binaries for Linux, Windows and macOS into `dist/`. Pushing a `v*` tag makes GitHub Actions attach them to a release.
+
+### 2. (Optional, recommended) Install the free AI model
+
+```sh
+# Install Ollama from https://ollama.com (Linux, Windows, macOS), then:
+ollama pull qwen2.5:7b
+```
+
+`qwen2.5:7b` needs about 5 GB of RAM and runs fine on a CPU. On a weaker machine use `ollama pull qwen2.5:3b` and start DrumBrain with `-model qwen2.5:3b`. Any OpenAI-compatible server works too (llama.cpp `llama-server`, LM Studio, vLLM): pass `-llm-url http://host:port/v1 -model NAME`. For a hosted API, set `DRUMBRAIN_API_KEY`.
+
+DrumBrain itself never charges anything, and with a local model nothing leaves your computer.
+
+### 3. Run it
+
+```sh
+./drumbrain
+```
+
+Your browser opens the app (it only listens on `127.0.0.1`). Takes are saved as MIDI files in `~/DrumBrain/sessions/<date-time>/`.
+
+## Using it
+
+1. **Load a riff** (🎸). WAV, MP3, FLAC and OGG all work in the app, and MIDI riffs (from Guitar Pro or a DAW) work too. A dry/DI signal works best. Start playing on beat 1.
+2. DrumBrain reports the tempo and feel, suggests grooves that suit the riff, and makes a first take. If it's unsure (for example whether you're at 90 or 180 BPM), it asks.
+3. **Press ▶** and turn on *Play with my riff* to hear both together. Click a bar in the grid to start playback there.
+4. **Refine it.** Type what you want, or tap a suggestion. Some examples:
+   - `blast beat at 160 with double bass and crash on 1 and 3`
+   - `make the kick follow my riff`
+   - `half time, with a china`
+   - `add a chorus with a breakdown, 8 bars`
+   - `fills every 4 bars` / `no fills`
+   - `looser, more human` / `tight and robotic`
+   - `what's a ghost note?`
+5. **Rate takes** 👍/👎. It remembers what you like. ↺ returns to any earlier take.
+6. **Export MIDI** and drag it into EZdrummer 3 (or any drum plugin or DAW drum track).
+
+**Follow my timing.** If you recorded without a click, turn this on. The MIDI then gets a tempo map that speeds up and slows down with your playing, and starts with one empty count-in bar so it lines up with your recording when both start at zero in your DAW.
+
+**Reference song** (🎧). Load a song you own, pick a section, and press *Analyze*. DrumBrain measures the tempo, whether the snare is on 2 and 4 or half-time, how busy the kick is, straight vs. triplet feel and the cymbal rate. It then starts from its closest *library* groove. It keeps only averages, never the notes, so the result is your own part with a similar feel. Dense real mixes are harder than clean demos, so treat the match as a starting guess and use the alternatives it offers.
+
+## Command line
+
+```sh
+drumbrain chat                                   # the same conversation in the terminal
+drumbrain gen "d-beat at 180" -o dbeat.mid       # one-shot
+drumbrain gen -riff riff.wav "heavier, kick follows my riff" -o drums.mid -preview mix.wav
+drumbrain analyze riff.wav                       # tempo, feel, bar-by-bar attacks, groove ideas
+drumbrain reference song.wav 1:32 1:50           # borrow a feel
+drumbrain styles                                 # list the grooves
+```
+
+In the terminal, MP3 and FLAC need `ffmpeg` on your PATH; WAV and MIDI never do. The `-no-llm` option skips the AI model.
+
+## MIDI details
+
+- Type-0 MIDI file at 480 PPQ, with drums on channel 10 using the **General MIDI** drum map: kick 36, snare 38, cross-stick 37, closed hat 42, pedal hat 44, open hat 46, toms 48/45/43/41, crash 49/57, ride 51, ride bell 53, china 52, splash 55. EZdrummer, Superior Drummer and most drum instruments respond to these notes by default.
+- For a different instrument, use a JSON drum map that changes only the notes you need (see `examples/custom-drum-map.json`), and say "use drum map /path/to/map.json" or set `"drum_map"` in the settings.
+- Velocities carry accents and ghost notes. A little timing and velocity "humanize" is on by default; the *Feel* slider controls it.
+
+## Grooves
+
+- **Metal**: `blast_traditional`, `blast_hammer`, `blast_bomb`, `blast_gravity`, `skank`, `gallop`, `double_bass`, `double_bass_triplet`, `double_bass_shuffle`, `metal_groove`, `groove_metal`, `breakdown`, `djent`, `doom`, `tribal`
+- **Punk**: `punk`, `polka`, `dbeat`
+- **Rock**: `rock`, `hard_rock`, `halftime`, `six_eight`
+- **Pop**: `ballad`, `motown`, `waltz`
+- **Funk**: `funk`, `halftime_shuffle`
+- **Hip-hop**: `boom_bap`, `trap`
+- **Electronic**: `four_on_floor`, `house`, `dnb`
+- **Reggae**: `one_drop`, `rockers`, `steppers`, `ska`
+- **Latin**: `bossa_nova`, `dembow`
+- **Jazz / blues / country**: `jazz_swing`, `shuffle`, `train_beat`
+
+Every groove can be adjusted: kick mode (follow the riff, 16th or triplet double bass, gallop, quarters…), snare (backbeat, half-time, blast…), which cymbal keeps time and how often, crashes, ghost notes, fills (toms, snare roll, triplet toms, kick/snare, blast, stop), intensity, swing, any time signature, and exact per-drum patterns such as `"kick": "x..x..x."`. A song can have several parts (intro/verse/chorus…), each with its own groove.
+
+## How it works
+
+```
+riff audio ──► onset detection (spectral flux) ─► tempo (autocorrelation + prior)
+              ─► beat tracking (dynamic programming, follows drift) ─► notes on a 16th/triplet grid
+                                                                       │
+your words ──► local LLM ─► JSON settings patch ─► validate ──────────►│
+          (or the built-in phrase parser)                              ▼
+                                         style library + kick/snare/cymbal/fill rules + humanize
+                                                                       ▼
+                                                     MIDI file  ·  grid + browser playback
+```
+
+- `internal/audio`: WAV decoding, FFT/STFT, tempo and beat tracking, riff analysis, drum profiles for reference songs
+- `internal/groove`: the style library and the generator
+- `internal/spec`: the settings model, validation and the merge-patch the AI edits
+- `internal/llm`: an OpenAI-compatible client (Ollama by default)
+- `internal/session`: the conversation, suggestions, phrase parser, takes and ratings
+- `internal/reference`: matching a song section's feel to the library
+- `internal/server`: the local web GUI (embedded HTML/JS with a WebAudio drum synth)
+- `cmd/drumbrain`: the command line
+
+## Limitations (v0.1)
+
+- Riff analysis assumes the riff **starts on beat 1** and is in a steady meter. Riffs with a pickup note or heavy rubato may need a tempo hint (`drumbrain analyze -tempo 140 riff.wav`) or a click track.
+- Reference-song matching was tested on synthetic mixes. Real, dense productions will sometimes pick a neighbouring groove, which is why it always offers alternatives.
+- The AI's replies depend on the local model. Larger models follow instructions better; invalid answers are retried once and then fall back to the phrase parser.
+- Notes can't be edited by hand in the grid yet. Ask in the chat, or set exact patterns.
+- Only the General MIDI map is built in.
+
+## Roadmap ideas
+
+Editing notes in the grid · more grooves and fills per genre · per-section riff loading · drum maps for specific plugins · a native window wrapper · smarter downbeat detection.
+
+## Development
+
+```sh
+make test    # go vet + all tests (synthetic riffs with tempo drift, reference mixes, MIDI round trips, AI protocol with a mock server)
+make build
+```
+
+MIT licensed.

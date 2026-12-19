@@ -1,0 +1,7 @@
+/drumbrain
+/drumbrain.exe
+/dist/
+*.wav
+*.mid
+!examples/*.mid
+.DS_Store
