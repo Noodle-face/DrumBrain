@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,8 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Noodle-face/drumbrain/internal/audio"
+	"github.com/Noodle-face/drumbrain/internal/groove"
 	"github.com/Noodle-face/drumbrain/internal/llm"
+	"github.com/Noodle-face/drumbrain/internal/preview"
 	"github.com/Noodle-face/drumbrain/internal/riff"
+	"github.com/Noodle-face/drumbrain/internal/spec"
 )
 
 func TestFallbackUnderstandsCommonRequests(t *testing.T) {
@@ -81,7 +86,7 @@ func TestModelPathAndRetry(t *testing.T) {
 	s, _ := New(t.TempDir(), cl)
 	s.Riff = &riff.Riff{Tempo: 95, Beats: 8, Subdivision: "16th", BeatTimes: []float64{0, 0.63, 1.26, 1.9, 2.5, 3.2, 3.8, 4.4, 5.1},
 		Events: []riff.Event{{Beat: 0, Strength: 1, Low: true}, {Beat: 1.5, Strength: 0.9, Low: true}}}
-	r, err := s.Say(context.Background(), "give me a breakdown")
+	r, err := s.Say(context.Background(), "at 95, and the kick follows my riff")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,5 +119,168 @@ func TestLoadRiffMakesFirstTake(t *testing.T) {
 	}
 	if _, err := s.Undo(); err == nil {
 		t.Fatal("undo with one take should fail")
+	}
+}
+
+// A model that keeps putting a song name into drum_map must not leave the
+// session stuck with a bad map (and a warning on every later take).
+func TestModelBadDrumMapIsDropped(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "test-model"}}})
+			return
+		}
+		calls++
+		content := `{"reply":"Heavier, like that song.","changes":{"drum_map":"Some Band Some Song","tempo":230,"sections":[{"name":"main","style":"blast_hammer"}]},"generate":true}`
+		json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": content}}}})
+	}))
+	defer srv.Close()
+	cl := llm.New(llm.Config{BaseURL: srv.URL + "/v1", Model: "test-model", Timeout: 5 * time.Second})
+	s, _ := New(t.TempDir(), cl)
+	r, err := s.Say(context.Background(), "heavier, like some song")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("expected a retry after the bad drum map, got %d calls", calls)
+	}
+	if r.Take == nil || s.Spec.DrumMap != "gm" || s.Spec.Sections[0].Style != "blast_hammer" {
+		t.Fatalf("take %v drum map %q style %q", r.Take != nil, s.Spec.DrumMap, s.Spec.Sections[0].Style)
+	}
+	if len(r.Take.Result.Warnings) != 0 {
+		t.Fatalf("generator still warns: %v", r.Take.Result.Warnings)
+	}
+}
+
+// fakeDrumClip renders a library groove so a fake downloader has something to analyse.
+func fakeDrumClip(t *testing.T, style string, bpm, seconds float64) *audio.Clip {
+	t.Helper()
+	sp := spec.Default()
+	sp.Tempo = bpm
+	sec := spec.DefaultSection("a", style, 8)
+	sec.Fill = spec.Fill{}
+	sp.Sections = []spec.Section{sec}
+	res, err := groove.Generate(sp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits []preview.Hit
+	for _, h := range res.Hits {
+		hits = append(hits, preview.Hit{Time: res.Seconds(h.Tick), Voice: h.Voice, Vel: h.Vel})
+	}
+	return &audio.Clip{Samples: preview.Render(hits, seconds, 22050), SampleRate: 22050}
+}
+
+func TestSongByLinkAndByName(t *testing.T) {
+	var got []string
+	s, _ := New(t.TempDir(), nil)
+	s.Fetch = func(ctx context.Context, source string, start, end float64) (*audio.Clip, string, error) {
+		got = append(got, fmt.Sprintf("%s|%.0f|%.0f", source, start, end))
+		return fakeDrumClip(t, "rock", 120, end-start), "Some Song", nil
+	}
+	ctx := context.Background()
+
+	// A link with times is fetched straight away.
+	r, err := s.Say(ctx, "borrow the feel of https://youtu.be/abc from 1:32 to 1:50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "https://youtu.be/abc|92|110" || s.Ref == nil || !strings.Contains(r.Text, "Some Song") || !strings.Contains(r.Text, "1:32") {
+		t.Fatalf("fetches %v reply %q", got, r.Text)
+	}
+
+	// A name without times asks which part, then the times alone finish the job.
+	r, _ = s.Say(ctx, "pull in Hypocrisy - Roswell 47")
+	if len(got) != 1 || len(r.Questions) != 1 {
+		t.Fatalf("expected a question, got fetches %v reply %q", got, r.Text)
+	}
+	r, _ = s.Say(ctx, "1:00 to 1:20")
+	if len(got) != 2 || got[1] != "Hypocrisy - Roswell 47|60|80" {
+		t.Fatalf("fetches %v reply %q", got, r.Text)
+	}
+
+	// Ordinary requests never reach the internet.
+	for _, msg := range []string{"grab a blast beat at 200", "make the chorus like Roswell 47 by Hypocrisy", "1:00 to 1:20"} {
+		if _, err := s.Say(ctx, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("unexpected fetches %v", got)
+	}
+}
+
+func TestCleanQuery(t *testing.T) {
+	for in, want := range map[string]string{
+		"Roswell 47 by Hypocrisy from 1:32 to 1:50": "Roswell 47 by Hypocrisy",
+		`"Hypocrisy - Roswell 47", 2:10 - 2:30`:     "Hypocrisy - Roswell 47",
+		"Hypocrisy - Roswell 47":                    "Hypocrisy - Roswell 47",
+	} {
+		if got := cleanQuery(in); got != want {
+			t.Errorf("cleanQuery(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestModelCanAskForASong(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "test-model"}}})
+			return
+		}
+		content := `{"reply":"Let me listen.","changes":{},"generate":false,"reference":{"search":"Some Band - Some Song","from":"2:00","to":"2:20"}}`
+		json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": content}}}})
+	}))
+	defer srv.Close()
+	s, _ := New(t.TempDir(), llm.New(llm.Config{BaseURL: srv.URL + "/v1", Model: "test-model", Timeout: 5 * time.Second}))
+	var got string
+	s.Fetch = func(ctx context.Context, source string, start, end float64) (*audio.Clip, string, error) {
+		got = fmt.Sprintf("%s|%.0f|%.0f", source, start, end)
+		return fakeDrumClip(t, "rock", 120, end-start), "Some Song", nil
+	}
+	if _, err := s.Say(context.Background(), "can you grab some song by some band, the bit at two minutes"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Some Band - Some Song|120|140" || s.Ref == nil {
+		t.Fatalf("fetched %q ref %v", got, s.Ref != nil)
+	}
+}
+
+func TestClearChatKeepsTakes(t *testing.T) {
+	s, _ := New(t.TempDir(), nil)
+	if _, err := s.Say(context.Background(), "blast beat at 200"); err != nil {
+		t.Fatal(err)
+	}
+	s.pendingRef = "Some Song"
+	if err := s.ClearChat(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.History) != 0 || s.pendingRef != "" || len(s.Takes) == 0 || s.Spec.Tempo != 200 {
+		t.Fatalf("history %d pending %q takes %d tempo %v", len(s.History), s.pendingRef, len(s.Takes), s.Spec.Tempo)
+	}
+}
+
+func TestNewSessionStartsFreshInANewFolder(t *testing.T) {
+	root := t.TempDir()
+	s, _ := New(root+"/first", nil)
+	if _, err := s.Say(context.Background(), "blast beat at 200"); err != nil {
+		t.Fatal(err)
+	}
+	old := s.Dir
+	if err := s.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Dir == old || len(s.Takes) != 0 || len(s.History) != 0 || s.Spec.Tempo != 120 {
+		t.Fatalf("dir %s takes %d history %d tempo %v", s.Dir, len(s.Takes), len(s.History), s.Spec.Tempo)
+	}
+	if _, err := os.Stat(old + "/session.json"); err != nil {
+		t.Fatalf("old session should stay on disk: %v", err)
+	}
+	if _, err := s.Current(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.Dir + "/take_001.mid"); err != nil {
+		t.Fatalf("first take not written in the new folder: %v", err)
 	}
 }

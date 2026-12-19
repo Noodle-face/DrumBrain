@@ -21,6 +21,7 @@ const s16 = PPQ / 4
 
 func init() {
 	spec.StyleExists = func(id string) bool { _, ok := Lookup(id); return ok }
+	spec.StyleClosest = Closest
 }
 
 // Hit is one drum stroke.
@@ -31,6 +32,7 @@ type Hit struct {
 	Bar     int       `json:"bar"`     // 0-based bar in the song (including any lead-in)
 	Section int       `json:"section"` // index into spec.Sections
 	Fill    bool      `json:"fill,omitempty"`
+	Edit    bool      `json:"edit,omitempty"` // added by the user in the grid
 }
 
 // Result is a generated drum part.
@@ -66,6 +68,7 @@ func (r *Result) RiffSeconds(tick int) (float64, bool) {
 type gen struct {
 	sp       spec.Spec
 	rf       *riff.Riff
+	parts    map[string]*riff.Riff // riffs loaded for single parts, by lower-case part name
 	rng      *rand.Rand
 	num, den int
 	barTicks int
@@ -77,13 +80,20 @@ type gen struct {
 
 // Generate builds the drum part. The spec is normalized first.
 func Generate(sp spec.Spec, rf *riff.Riff) (*Result, error) {
+	return GenerateParts(sp, rf, nil)
+}
+
+// GenerateParts is Generate with extra riffs for single parts ("the verse
+// riff"), keyed by part name. A part's own riff is what its kick follows,
+// looped over the part; the whole-song riff rf still drives the tempo map.
+func GenerateParts(sp spec.Spec, rf *riff.Riff, parts map[string]*riff.Riff) (*Result, error) {
 	sp = sp.Clone()
 	problems := sp.Normalize()
 	num, den, err := sp.Meter()
 	if err != nil {
 		return nil, err
 	}
-	g := &gen{sp: sp, rf: rf, rng: rand.New(rand.NewSource(sp.Seed)), num: num, den: den,
+	g := &gen{sp: sp, rf: rf, parts: parts, rng: rand.New(rand.NewSource(sp.Seed)), num: num, den: den,
 		barTicks: num * PPQ * 4 / den}
 	g.warn = append(g.warn, problems...)
 	if rf != nil && len(rf.Events) == 0 {
@@ -100,7 +110,7 @@ func Generate(sp spec.Spec, rf *riff.Riff) (*Result, error) {
 
 	g.applySwing()
 	g.humanize()
-	hits := dedupe(g.hits)
+	hits := applyEdits(dedupe(g.hits), sp.Sections, g.barTicks)
 
 	res := &Result{Spec: sp, BarTicks: g.barTicks, Num: num, Den: den, riff: rf, Warnings: g.warn, Explain: g.explain}
 
@@ -297,8 +307,12 @@ func (g *gen) section(si int, sec spec.Section, st *Style, firstBar int) {
 			timeVoice = kit.Voice(sec.Cymbal)
 		}
 	}
-	followRiff := sec.Kick == "follow_riff" || (sec.Kick == "style" && st.FollowRiff && g.rf != nil && len(g.rf.Events) > 0)
-	if sec.Kick == "follow_riff" && (g.rf == nil || len(g.rf.Events) == 0) {
+	srf, partRiff := g.rf, false
+	if pr := g.parts[strings.ToLower(sec.Name)]; pr != nil && len(pr.Events) > 0 {
+		srf, partRiff = pr, true
+	}
+	followRiff := sec.Kick == "follow_riff" || (sec.Kick == "style" && st.FollowRiff && srf != nil && len(srf.Events) > 0)
+	if sec.Kick == "follow_riff" && (srf == nil || len(srf.Events) == 0) {
 		g.warn = append(g.warn, fmt.Sprintf("%s: 'follow the riff' needs a riff, so the style's own kick pattern was used", sec.Name))
 		followRiff = false
 	}
@@ -356,7 +370,11 @@ func (g *gen) section(si int, sec spec.Section, st *Style, firstBar int) {
 		if _, ok := customs[kit.Kick]; !ok {
 			switch {
 			case followRiff:
-				g.followRiff(barStart, bar, si, sec.Intensity)
+				src := bar
+				if partRiff {
+					src = bar - firstBar // a part's riff starts with the part
+				}
+				g.followRiff(srf, barStart, src, bar, si, sec.Intensity)
 			case sec.Kick != "style":
 				g.kickMode(sec.Kick, triplet, barStart, bar, si, sec.Intensity)
 			}
@@ -509,11 +527,10 @@ func (g *gen) snareMode(mode string, v kit.Voice, barStart, bar, si int, inten f
 }
 
 // followRiff puts kicks on the riff's attacks. Long songs loop the riff.
-func (g *gen) followRiff(barStart, bar, si int, inten float64) {
-	rf := g.rf
+func (g *gen) followRiff(rf *riff.Riff, barStart, src, bar, si int, inten float64) {
 	bq := g.barQuarters()
 	riffBars := int(math.Max(1, math.Ceil(rf.Beats/bq-1e-6)))
-	srcBar := bar % riffBars
+	srcBar := src % riffBars
 	lo := float64(srcBar) * bq
 	hi := lo + bq
 	for _, e := range rf.Events {
@@ -552,7 +569,7 @@ func (g *gen) addGhosts(amount float64, triplet bool, barStart, bar, si, mark in
 
 func (g *gen) crash(accent, timeVoice kit.Voice, tick, bar, si int, inten float64) {
 	v := accent
-	if accent == kit.Crash {
+	if accent == kit.Crash && g.sp.TwoCrashes {
 		if g.crashAlt%2 == 1 {
 			v = kit.Crash2
 		}
@@ -592,13 +609,18 @@ func (g *gen) pickFill(want string, st *Style) string {
 	r := g.rng.Float64()
 	switch st.Family {
 	case "metal":
-		if r < 0.55 {
+		switch {
+		case r < 0.5:
 			return base
-		}
-		if r < 0.8 {
+		case r < 0.7:
 			return "toms"
+		case r < 0.85:
+			return "kick_snare"
+		case st.DoubleBass:
+			return "double_bass_toms"
+		default:
+			return "linear"
 		}
-		return "kick_snare"
 	case "jazz", "blues":
 		if r < 0.7 {
 			return base
@@ -634,7 +656,7 @@ func (g *gen) fill(sec spec.Section, st *Style, triplet bool, barStart, bar, si 
 	typ := g.pickFill(sec.Fill.Type, st)
 
 	// Clear what the fill replaces. Double-bass styles keep their feet going.
-	keepKick := st.DoubleBass && typ != "crash_stop" && typ != "triplet_toms" && typ != "kick_snare"
+	keepKick := st.DoubleBass && typ != "crash_stop" && typ != "triplet_toms" && typ != "kick_snare" && typ != "linear" && typ != "double_bass_toms"
 	for i := range g.hits {
 		h := &g.hits[i]
 		if h.Bar != bar || h.Tick < barStart+start || h.Vel == 0 {
@@ -699,6 +721,21 @@ func (g *gen) fill(sec spec.Section, st *Style, triplet bool, barStart, bar, si 
 				add(start+i*step, kit.Ride, 90)
 			} else {
 				add(start+i*step, kit.Snare, 104)
+			}
+		}
+	case "linear":
+		// One limb at a time, never two together: hands around the kit with
+		// kicks in the gaps. A modern prog and metal sound.
+		seq := []kit.Voice{kit.Snare, kit.TomHi, kit.Kick, kit.TomMid, kit.Snare, kit.TomLow, kit.Kick, kit.TomFloor}
+		for i := 0; i < n; i++ {
+			add(start+i*step, seq[i%len(seq)], ramp(i))
+		}
+	case "double_bass_toms":
+		// Nonstop 16th double bass under 8th-note hands running down the toms.
+		for i := 0; i < n; i++ {
+			add(start+i*step, kit.Kick, 104)
+			if i%2 == 0 {
+				add(start+i*step, toms[min(len(toms)-1, i*len(toms)/n)], ramp(i))
 			}
 		}
 	case "crash_stop":
@@ -827,7 +864,7 @@ func (g *gen) explainSection(si int, sec spec.Section, st *Style, firstBar int, 
 	switch {
 	case followRiff:
 		parts = append(parts, "kick follows your riff's chugs")
-	case sec.Kick != "style":
+	case sec.Kick != "style" && kickWords[sec.Kick] != "":
 		parts = append(parts, kickWords[sec.Kick])
 	}
 	if sec.Snare != "style" {
@@ -851,6 +888,12 @@ func (g *gen) explainSection(si int, sec spec.Section, st *Style, firstBar int, 
 		}
 		sort.Strings(ks)
 		parts = append(parts, "your exact pattern for "+strings.Join(ks, ", "))
+	}
+	switch {
+	case sec.CrashEvery == 1:
+		parts = append(parts, "a crash every bar")
+	case sec.CrashEvery > 1 && sec.CrashEvery < sec.Bars:
+		parts = append(parts, fmt.Sprintf("a crash every %d bars", sec.CrashEvery))
 	}
 	if sec.Fill.Every > 0 {
 		parts = append(parts, fmt.Sprintf("a fill every %d bars", sec.Fill.Every))

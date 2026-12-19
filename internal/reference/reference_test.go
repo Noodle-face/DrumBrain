@@ -19,6 +19,9 @@ func fakeSong(t *testing.T, style string, bpm float64) *audio.Clip {
 	sp.Tempo = bpm
 	sec := spec.DefaultSection("a", style, 12)
 	sec.Fill = spec.Fill{}
+	// Groove only: phrase crashes make some grooves (skank) read as other
+	// tempos; see the reference note in CLAUDE.md.
+	sec.CrashEvery = 0
 	sp.Sections = []spec.Section{sec}
 	res, err := groove.Generate(sp, nil)
 	if err != nil {

@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -38,16 +39,35 @@ var glossary = map[string]string{
 	"four on the floor": "Four on the floor means a kick on every beat: the steady thump of disco and dance music.",
 	"breakdown":         "A breakdown is the heavy half-time section in metal and hardcore where the kick follows the chugs. The mosh part.",
 	"intensity":         "Intensity is how hard and how busy the drummer plays.",
+	"linear fill":       "A linear fill plays one drum at a time, never two together: snare, tom, kick, tom... It sounds fast and precise and is common in prog and modern metal.",
+	"pickup":            "A pickup is a note or two played just before beat 1, leading into the riff. If your riff has one, move beat 1 later with the buttons above the grid.",
+	"downbeat":          "The downbeat is beat 1 of a bar, where the music feels like it lands.",
+	"two step":          "The two-step is the fast hardcore pit beat: kick on 1 and 3, snare on 2 and 4, with a crash on every beat.",
+	"odd time":          "Odd time means bars that aren't counted in 4s, like 7/4 (seven beats) or 5/4. Prog and math metal use it a lot.",
+}
+
+// glossaryAnswer explains the longest drum word in text ("what's a ghost
+// note?"), or returns "".
+func glossaryAnswer(text string) string {
+	t := strings.ToLower(text)
+	best := ""
+	for term := range glossary {
+		if strings.Contains(t, term) && len(term) > len(best) {
+			best = term
+		}
+	}
+	return glossary[best]
 }
 
 var (
-	reBPM      = regexp.MustCompile(`(?i)(\d{2,3}(?:\.\d+)?)\s*(?:bpm|beats per minute)|(?:tempo|at|to)\s+(\d{2,3})\b`)
-	reMeter    = regexp.MustCompile(`\b(\d{1,2})\s*/\s*(2|4|8|16)\b`)
-	reBars     = regexp.MustCompile(`(?i)\b(\d{1,3})\s*bars?\b`)
-	reFillN    = regexp.MustCompile(`(?i)fills?\s+every\s+(\d{1,2})`)
-	reCrashOn  = regexp.MustCompile(`(?i)(?:crash|cymbal|accent)\w*\s+(?:accents?\s+)?on\s+(?:the\s+)?([0-9 ,and&]+)`)
-	reNewPart  = regexp.MustCompile(`(?i)\b(?:add|new|then|plus|and)\s+(?:a|an|the)?\s*(intro|verse|pre-?chorus|chorus|bridge|breakdown|outro|solo|middle|part|section)\b`)
-	reQuestion = regexp.MustCompile(`(?i)^\s*(what(?:'s| is| are| does)|explain|define|meaning of)\b`)
+	reBPM        = regexp.MustCompile(`(?i)(\d{2,3}(?:\.\d+)?)\s*(?:bpm|beats per minute)|(?:tempo|at|to)\s+(\d{2,3})\b`)
+	reMeter      = regexp.MustCompile(`\b(\d{1,2})\s*/\s*(2|4|8|16)\b`)
+	reBars       = regexp.MustCompile(`(?i)\b(\d{1,3})\s*bars?\b`)
+	reFillN      = regexp.MustCompile(`(?i)fills?\s+every\s+(\d{1,2})`)
+	reCrashEvery = regexp.MustCompile(`(?i)crash(?:es)?\s+(?:on\s+1\s+)?every\s+(?:(\d+)\s+)?bars?`)
+	reCrashOn    = regexp.MustCompile(`(?i)(?:crash|cymbal|accent)\w*\s+(?:accents?\s+)?on\s+(?:the\s+)?([0-9 ,and&]+)`)
+	reNewPart    = regexp.MustCompile(`(?i)\b(?:add|new|then|plus|and)\s+(?:a|an|the)?\s*(intro|verse|pre-?chorus|chorus|bridge|breakdown|outro|solo|middle|part|section)\b`)
+	reQuestion   = regexp.MustCompile(`(?i)^\s*(what(?:'s| is| are| does)|explain|define|meaning of)\b`)
 )
 
 // fallbackParse understands common requests without a language model. It
@@ -61,10 +81,8 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 
 	// Questions about words.
 	if reQuestion.MatchString(t) {
-		for term, exp := range glossary {
-			if strings.Contains(t, term) {
-				return nil, exp, nil, true
-			}
+		if exp := glossaryAnswer(t); exp != "" {
+			return nil, exp, nil, true
 		}
 		if st := groove.Match(t); st != nil {
 			return nil, st.Name + ": " + st.Description, nil, true
@@ -164,6 +182,63 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		sec["fill"] = map[string]any{"every": 4, "end": true}
 		said = append(said, "fills every 4 bars")
 	}
+	// Kinds of fill: "linear fills", "a snare roll", "double bass fill"...
+	for _, f := range []struct {
+		words     []string
+		typ, said string
+	}{
+		{[]string{"linear fill"}, "linear", "linear fills (one drum at a time)"},
+		{[]string{"double bass fill", "double kick fill", "toms over double bass"}, "double_bass_toms", "tom fills over double bass"},
+		{[]string{"triplet fill", "triplet tom"}, "triplet_toms", "triplet tom fills"},
+		{[]string{"snare roll", "snare fill"}, "snare", "snare-roll fills"},
+		{[]string{"tom fill", "toms fill", "fill on the toms", "fills on the toms"}, "toms", "tom fills"},
+		{[]string{"blast fill"}, "blast", "blast fills"},
+		{[]string{"stop fill", "hit and stop", "stop hit", "choke"}, "crash_stop", "a big hit and stop at the end"},
+	} {
+		if containsAny(t, f.words...) {
+			fill, _ := sec["fill"].(map[string]any)
+			if fill == nil {
+				fill = map[string]any{"end": true}
+			}
+			fill["type"] = f.typ
+			sec["fill"] = fill
+			said = append(said, f.said)
+			break
+		}
+	}
+	// Two crash cymbals (left/right) or just one.
+	switch {
+	case containsAny(t, "two crashes", "2 crashes", "both crashes", "alternate crash", "alternating crash", "alternate between crash", "second crash", "crash 2", "left and right crash"):
+		patch["two_crashes"] = true
+		said = append(said, "crashes switch between two crash cymbals")
+	case containsAny(t, "one crash cymbal", "single crash", "just one crash cymbal", "only one crash cymbal", "same crash"):
+		patch["two_crashes"] = false
+		said = append(said, "one crash cymbal")
+	}
+	switch m := reCrashEvery.FindStringSubmatch(t); {
+	case m != nil:
+		n, _ := strconv.Atoi(m[1])
+		if m[1] == "" {
+			n = 1 // "a crash every bar"
+		}
+		sec["crash_every"] = n
+		if n == 1 {
+			said = append(said, "a crash every bar")
+		} else {
+			said = append(said, fmt.Sprintf("a crash every %d bars", n))
+		}
+	case !containsAny(t, "crash cymbal", "single crash") && containsAny(t, "only one crash", "one crash", "crash only at the start", "no more crashes", "fewer crash", "less crash", "too many crash"):
+		if containsAny(t, "fewer", "less", "too many") {
+			sec["crash_every"] = 8
+			said = append(said, "fewer crashes (every 8 bars)")
+		} else {
+			sec["crash_every"] = 0
+			said = append(said, "just one crash at the start")
+		}
+	case containsAny(t, "more crash", "crash more"):
+		sec["crash_every"] = 2
+		said = append(said, "more crashes (every 2 bars)")
+	}
 	if m := reCrashOn.FindStringSubmatch(t); m != nil {
 		var beats []float64
 		for _, f := range regexp.MustCompile(`\d+`).FindAllString(m[1], -1) {
@@ -177,8 +252,18 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 			said = append(said, fmt.Sprintf("crashes on beats %v", beats))
 		}
 	}
+	pats := beatPatterns(t, s.Spec.TimeSignature)
+	if len(pats) > 0 {
+		sec["patterns"] = pats
+		var names []string
+		for v := range pats {
+			names = append(names, strings.ReplaceAll(v, "_", " "))
+		}
+		sort.Strings(names)
+		said = append(said, "exact hits for the "+strings.Join(names, " and "))
+	}
 	for _, c := range []struct{ word, voice string }{{"china", "china"}, {"ride bell", "ride_bell"}, {"ride", "ride"}, {"open hat", "open_hihat"}, {"hi-hat", "hihat"}, {"hihat", "hihat"}, {"hi hat", "hihat"}, {"cowbell", "cowbell"}} {
-		if strings.Contains(t, c.word) && !strings.Contains(t, "crash") {
+		if _, exact := pats[c.voice]; strings.Contains(t, c.word) && !strings.Contains(t, "crash") && !exact {
 			sec["cymbal"] = c.voice
 			said = append(said, "time on the "+strings.ReplaceAll(c.voice, "_", " "))
 			break

@@ -24,12 +24,19 @@ The owner writes a lot of metal guitar, owns **EZdrummer 3**, and is **not a dru
 
 - **Go, standard library only, no third-party modules.** It builds to one static binary (about 7 MB) for Linux, Windows and macOS, with nothing to install. It is fast enough for DSP. Keep it dependency-free unless there's a strong reason not to.
 - **The LLM never writes MIDI.** It edits a JSON *settings spec* (`internal/spec`) through a merge-patch protocol. A deterministic generator turns the spec into notes. This keeps output reliable with small local models and lets precise requests ("snare on 1 and 3") be followed exactly. The protocol, the style catalog and the rules are in `internal/session/prompt.go`.
-- **The default model is Ollama `qwen2.5:7b`** at `http://localhost:11434/v1`, through any OpenAI-compatible endpoint (llama.cpp, LM Studio and vLLM also work). The env vars are `DRUMBRAIN_LLM_URL`, `DRUMBRAIN_MODEL` and `DRUMBRAIN_API_KEY`. Invalid model output is retried once, then falls back.
+- **The default model is Ollama `qwen2.5:7b`** at `http://localhost:11434/v1`, through any OpenAI-compatible endpoint (llama.cpp, LM Studio and vLLM also work). The env vars are `DRUMBRAIN_LLM_URL`, `DRUMBRAIN_MODEL` and `DRUMBRAIN_API_KEY`. Invalid model output is retried once, then falls back. `DRUMBRAIN_DEBUG=1` logs every raw model answer.
+- **Keeping a 7B model on track** (tested with real qwen2.5:7b on 2026-12-19; on its own it ignored "blast beat", invented style ids and changed the tempo unasked):
+  - `ChatSchema` sends a JSON schema (`session/schema.go`) with enums for styles and modes, keys ordered so `reply` comes before `changes`; servers that refuse it fall back to `json_object`. `max_tokens` 1200 stops grammar runaways.
+  - The phrase parser runs first; its patch goes to the model as a PARSER HINT and is merged over the model's changes (`mergeHint`), so explicit words win. If the model answers "no change" to a non-question the parser understood, the parser's reading is used.
+  - `guardPatch` drops unasked tempo, feel, meter, swing and exact patterns, and lane changes (kick/snare/cymbal) when the parser picked the groove.
+  - "What is X" questions with a glossary term are answered from the glossary, never by the model. Normalize problems left after the retry are auto-corrected and only logged.
 - **The no-LLM fallback** is a phrase parser (`internal/session/fallback.go`) plus deterministic suggestion chips (`suggest.go`), so everything works without a model.
-- **The GUI is a local web app** embedded in the binary (`internal/server/web`), served on `127.0.0.1` with Host and Origin checks, and opened in the default browser. The browser decodes any audio format (WAV, MP3, FLAC, OGG) and posts mono float32 PCM, so the GUI never needs ffmpeg. Playback uses a small WebAudio drum synth (`synth.js`). Drums can play in riff time (following the player's drift) through per-beat time maps.
+- **The GUI is a local web app** embedded in the binary (`internal/server/web`), served on `127.0.0.1` with Host and Origin checks, and opened in the default browser. The browser decodes any audio format (WAV, MP3, FLAC, OGG) and posts mono float32 PCM, so the GUI never needs ffmpeg. Playback uses a small WebAudio drum synth (`synth.js`). Drums can play in riff time (following the player's drift) through per-beat time maps. Looping is scheduled on the audio clock one cycle ahead (`scheduleCycle`/`nextCycle` in app.js), skipping the count-in bar, so it is gapless. New takes swap in without stopping (`swapTake`): chat changes land on the next bar line, quick controls and grid clicks right away, keeping the position in bars and beats. Crashes use one cymbal unless `two_crashes` is set (the owner's choice on 2026-12-19).
 - **MIDI**: type 0, 480 PPQ, channel 10, **General MIDI drum map** (EZD3 compatible by default). Custom JSON drum maps override single notes (`examples/custom-drum-map.json`).
 - **Off-tempo riffs**: spectral-flux onsets, an autocorrelation tempo estimate with a prior near 130 BPM, then Ellis-style dynamic-programming beat tracking that follows drift. The grid is shifted so the **first strong attack is beat 1**. Attacks are quantized to a 16th or triplet grid, whichever fits better. `tempo_map: follow_riff` writes a per-beat tempo map plus an empty count-in bar so the MIDI lines up with the recording.
 - **Reference songs, no copying**: `internal/audio/drumprofile.go` keeps only *averaged* kick, snare and cymbal strength per 16th or triplet slot (trying normal, half, double and off-beat-shifted beat grids). `internal/reference` matches those averages to the library's templates and returns a library style plus tempo and a few settings. It never outputs the measured pattern. Keep it that way.
+- **Grid edits** are `edits` on a section ({bar, tick, voice, vel}; vel 0 removes), applied after humanize by `groove/edits.go`. Quick controls and grid clicks update the current take in place (`ApplyInPlace`, `rewriteCurrentLocked`); chat, chips, Variation and Clear edits make new takes, so Undo has steps.
+- **Riffs**: one whole-song riff (`Session.Riff`, drives the tempo map) plus optional per-part riffs (`PartRiffs`, by lower-case part name) that a part's kick follows, looped from the part's start. Riffs keep every attack and the analysed grid (`Attacks`, `Base`), so beat 1 can be moved (`audio.ShiftDownbeat`) without the audio.
 - **Non-drummer UX**: every style has a plain-English description, and replies explain terms. A glossary answers "what is X". After each take come 2 to 5 one-tap next steps. When a riff loads, it suggests grooves with a reason ("your riff gallops, so…").
 - **License: MIT** (the owner can change it).
 
@@ -44,6 +51,7 @@ internal/groove/      styles.go (41-groove library), generate.go (lanes, kick/sn
 internal/riff/        Riff/Event/Features types, beat↔seconds mapping, grid strings for prompts
 internal/audio/       WAV codec, ffmpeg fallback (CLI only), FFT/STFT, tempo + beat tracking, AnalyzeRiff, RiffFromMIDI, AnalyzeDrums (reference)
 internal/reference/   reference-song feel matching
+internal/fetch/       user-requested song sections from a link or "Artist - Title" search via yt-dlp
 internal/preview/     offline drum synth → WAV (CLI previews, test fixtures)
 internal/llm/         OpenAI-compatible client, status check, JSON extraction
 internal/session/     the session: chat (LLM + fallback), takes, ratings, undo/revert, suggestions, prompt, persistence (session.json + take_NNN.mid)
@@ -65,7 +73,7 @@ make dist        # cross-compiled binaries in dist/
 
 Takes default to `~/DrumBrain/sessions/<date-time>/`. CI (`.github/workflows/ci.yml`) tests on Linux, Windows and macOS, and attaches release binaries when a `v*` tag is pushed.
 
-## Status at hand-off (v0.1, commit dca512e)
+## Status at hand-off (v0.1, commit dca512e; see "Done on 2026-12-19" below for later work)
 
 Verified:
 - All unit tests pass, including synthetic riffs at 100/120/150 BPM with ±3% drift (tempo within 4%, triplet detection), gallop grid reading, tempo hints, follow-riff kicks plus the tempo map lining up at 0.5 s, every style producing valid MIDI, deterministic seeds, spec patching, a MIDI round trip, the fallback parser, and the LLM protocol (including the retry) against a **mock** server.
@@ -81,16 +89,19 @@ Verified:
 
 ## Known limitations / next steps (suggested order)
 
-1. Run with the owner's **real riffs**. Tune `AnalyzeRiff` (thresholds, the downbeat heuristic, low-note classification) based on what goes wrong. Riffs with pickups break the "first strong attack = beat 1" assumption, so consider a way to set the downbeat or offset in the GUI.
-2. Test with **Ollama + qwen2.5:7b**. Check that the JSON follows the protocol and that the replies are short and jargon-free, then tune the system prompt. Consider Ollama's JSON-schema `format` for stricter output.
-3. Reference matching on real songs: there is no reliable "no drums detected" check yet (a cymbal-band ratio heuristic was tried and dropped because it didn't separate cases). Consider light source separation or better band features.
-4. Editing notes in the grid (click to toggle hits), saved as `patterns` on the section.
-5. More grooves and genre-specific fills; drum maps for specific plugins; a native window wrapper (e.g. a webview).
-6. Per-section riffs (verse riff vs chorus riff).
+Done on 2026-12-19: song links via yt-dlp, drum_map validation, model guards (see Key decisions), grid editing, beat-1 shifting, per-part riffs, 6 new grooves (47 total) and 2 fills (`linear`, `double_bass_toms`), wrapping grid, resizable chat with Clear chat, New session, quiet in-place quick controls.
+
+1. Run with the owner's **real riffs**. Tune `AnalyzeRiff` (thresholds, the downbeat heuristic, low-note classification) based on what goes wrong.
+2. Keep tuning with **qwen2.5:7b** using `DRUMBRAIN_DEBUG=1`. Known weak spots: multi-part requests ("a verse and a chorus, chorus is a d-beat") where the model gives up and the parser only adds one part; the model's replies sometimes describe changes the guards dropped.
+3. Reference matching on real songs and real yt-dlp downloads (not yet tried): there is no reliable "no drums detected" check yet (a cymbal-band ratio heuristic was tried and dropped because it didn't separate cases). Crashes hurt it: the synthetic skank at 180 with a crash every 4 bars reads as a 120 BPM triplet groove (the test fixtures use crash_every 0). Real songs crash a lot, so consider ignoring crash-heavy beats in `drumprofile.go`.
+4. Drum maps for specific plugins (needs the real note charts; GM works for EZD3). A native window wrapper would need a third-party webview, against the no-dependency rule.
+5. Part riffs: playback plays them at their recorded speed, so a part riff far from the song tempo drifts (the app warns). 7/8 grooves can't be written in the style format (PatBeats must be whole quarter beats).
+6. 8th-note meters (6/8, 7/8) aren't handled by the "kick on 1 and 3" counting parser.
+7. Better playback than the `synth.js` preview (deferred by the owner on 2026-12-19): bundle a free sampled drum kit. Prefer CC0 or CC-BY samples; GPL samples would make the distributed binary GPL, which clashes with MIT. Live playback through EZdrummer 3 over Web MIDI is possible later (the owner has a license but it isn't installed on their Linux machine).
 
 ## Working agreements
 
 - Keep the non-drummer, plain-English tone in every user-facing string.
 - Never add anything that reproduces a copyrighted song's drum part. Reference analysis must stay "feel only".
 - Keep `go vet` and `go test ./...` green. Add tests with new features.
-- No network calls except to the configured LLM endpoint.
+- Network calls only to the configured LLM endpoint, plus **user-requested** song fetches: when the user pastes a link, says "pull in <song>", fills the link box in the reference dialog, or the model sets its `reference` field, `internal/fetch` runs the user-installed `yt-dlp` (needs ffmpeg) to download only the chosen section to a temp folder, which is deleted after analysis. Never fetch without a user request. (The owner approved this on 2026-12-19.)

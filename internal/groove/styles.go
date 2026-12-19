@@ -141,6 +141,46 @@ var library = []Style{
 			kit.China: "X...x...X...x...",
 		}, TimeVoice: kit.China, Accent: kit.China, FollowRiff: true, FillType: "crash_stop",
 		Tags: []string{"breakdown", "mosh", "metalcore", "deathcore", "hardcore", "half time", "halftime", "chug", "heavy", "slam"}},
+	{ID: "nu_metal", Name: "Nu-metal bounce", Family: "metal",
+		Description: "A bouncy, hip-hop-flavoured metal groove: a syncopated kick that skips around the riff, a fat snare on 2 and 4 and steady 8th hi-hats. Made for jumping.",
+		Tempo:       [2]int{80, 115}, Layers: map[kit.Voice]string{
+			kit.Kick:  "x.x..x....xx.x..",
+			kit.Snare: "....X.......X...",
+			kit.HiHat: "x.x.x.x.x.x.x.o.",
+		}, TimeVoice: kit.HiHat, Accent: kit.Crash, FollowRiff: true, FillType: "toms",
+		Tags: []string{"nu metal", "nu-metal", "bounce", "jump", "korn", "limp", "rap metal"}},
+	{ID: "industrial", Name: "Industrial stomp", Family: "metal",
+		Description: "A machine-like march: kick on every beat, a hard snare on 2 and 4 and busy, even 16th hi-hats. Cold, mechanical and heavy.",
+		Tempo:       [2]int{100, 140}, Layers: map[kit.Voice]string{
+			kit.Kick:  "x...x...x...x...",
+			kit.Snare: "....X.......X...",
+			kit.HiHat: "xoxoxoxoxoxoxoxo",
+		}, TimeVoice: kit.HiHat, Accent: kit.Crash, FillType: "snare",
+		Tags: []string{"industrial", "industrial metal", "rammstein", "ministry", "nin", "march", "stomp", "mechanical"}},
+	{ID: "hardcore_two_step", Name: "Hardcore two-step", Family: "metal",
+		Description: "The fast hardcore pit beat: kick on 1 and 3, snare on 2 and 4, with a crash or open hat bashing every beat. Simple, driving and loud.",
+		Tempo:       [2]int{140, 200}, Layers: map[kit.Voice]string{
+			kit.Kick:  "x.......x.......",
+			kit.Snare: "....X.......X...",
+			kit.Crash: "X...x...x...x...",
+		}, TimeVoice: kit.Crash, Accent: kit.China, FillType: "snare",
+		Tags: []string{"two step", "two-step", "2 step", "hardcore punk", "beatdown", "pit", "crossover"}},
+	{ID: "halftime_double_bass", Name: "Half-time over double bass", Family: "metal",
+		Description: "A slow, huge half-time snare on beat 3 over nonstop 16th double bass, with a china or crash on the beats. Epic and crushing at the same time.",
+		Tempo:       [2]int{70, 130}, DoubleBass: true, Layers: map[kit.Voice]string{
+			kit.Kick:  "xxxxxxxxxxxxxxxx",
+			kit.Snare: "........X.......",
+			kit.China: "X...x...X...x...",
+		}, TimeVoice: kit.China, Accent: kit.Crash, FillType: "double_bass_toms",
+		Tags: []string{"post metal", "melodic deathcore", "half time double bass", "epic", "atmospheric", "crushing"}},
+	{ID: "prog_seven", Name: "Prog groove in 7/4", Family: "metal", Meter: "7/4", PatBeats: 7,
+		Description: "An odd-time prog groove in seven, counted 4 + 3: the kick weaves around the riff, the snare lands on beats 3 and 6, and the ride bell counts the beats.",
+		Tempo:       [2]int{90, 150}, Layers: map[kit.Voice]string{
+			kit.Kick:     "x..x..x.x..x..x.x...x.x.....",
+			kit.Snare:    "........X...........X.......",
+			kit.RideBell: "X...x...x...x...X...x...x...",
+		}, TimeVoice: kit.RideBell, Accent: kit.China, FollowRiff: true, FillType: "linear",
+		Tags: []string{"7/4", "seven", "odd time", "odd meter", "progressive", "prog metal", "math metal", "tool"}},
 	{ID: "djent", Name: "Djent / prog groove", Family: "metal",
 		Description: "The kick mirrors the riff's stop-start chugs while the snare holds a steady half-time on beat 3 and the ride bell counts quarters. Modern prog-metal feel.",
 		Tempo:       [2]int{90, 150}, Layers: map[kit.Voice]string{
@@ -260,6 +300,14 @@ var library = []Style{
 			kit.HiHat: "X.x.x.x.x.x.",
 		}, TimeVoice: kit.HiHat, Accent: kit.Crash, FillType: "toms",
 		Tags: []string{"waltz", "3/4", "three four", "folk", "country waltz"}},
+	{ID: "post_punk", Name: "Post-punk tom beat", Family: "rock",
+		Description: "A driving, dark beat where the floor tom pounds 8th notes instead of a cymbal, with the snare on 2 and 4. Post-punk, goth and darkwave.",
+		Tempo:       [2]int{120, 170}, Layers: map[kit.Voice]string{
+			kit.Kick:     "x.......x.x.....",
+			kit.Snare:    "....X.......X...",
+			kit.TomFloor: "x.x.x.x.x.x.x.x.",
+		}, TimeVoice: kit.TomFloor, Accent: kit.Crash, FillType: "toms",
+		Tags: []string{"post punk", "post-punk", "tom beat", "goth", "gothic rock", "darkwave", "new wave", "tribal rock"}},
 	{ID: "six_eight", Name: "6/8 groove", Family: "rock", Meter: "6/8", PatBeats: 3,
 		Description: "A rolling feel in six: kick on 1, snare on 4, hi-hat on every 8th. Blues ballads, power ballads and doom in 6/8 or 12/8.",
 		Tempo:       [2]int{40, 90}, Layers: map[kit.Voice]string{
@@ -425,23 +473,41 @@ func Lookup(id string) (*Style, bool) {
 
 // Match finds the style whose id, name or tags best match free text.
 // It returns nil when nothing matches.
+// featureTags describe something any groove can have (and that the settings
+// can add), so they only count a little towards picking a groove.
+var featureTags = map[string]bool{
+	"ghost notes": true, "double bass": true, "double kick": true, "16ths": true, "heavy": true,
+	"groovy": true, "driving": true, "chug": true, "rolling": true, "syncopated": true, "slow feel": true,
+}
+
 func Match(text string) *Style {
-	t := " " + strings.ToLower(text) + " "
+	t := " " + strings.ReplaceAll(strings.ToLower(text), "-", " ") + " "
 	var best *Style
 	bestScore := 0
 	for i := range library {
 		s := &library[i]
 		score := 0
-		if strings.Contains(t, strings.ReplaceAll(s.ID, "_", " ")) {
-			score += 3
+		if id := strings.ReplaceAll(s.ID, "_", " "); strings.Contains(t, id) {
+			if featureTags[id] {
+				score++
+			} else {
+				score += 3
+			}
 		}
-		if strings.Contains(t, strings.ToLower(s.Name)) {
+		if strings.Contains(t, strings.ReplaceAll(strings.ToLower(s.Name), "-", " ")) {
 			score += 6
 		}
 		for _, tag := range s.Tags {
 			if strings.Contains(t, " "+tag+" ") || strings.Contains(t, " "+tag+"s ") {
-				score += 2 + len(strings.Fields(tag)) // longer phrases are more specific
+				if featureTags[tag] {
+					score++ // "add ghost notes" must not switch the groove by itself
+				} else {
+					score += 2*len(strings.Fields(tag)) + 1 // longer phrases are more specific
+				}
 			}
+		}
+		if score < 3 {
+			continue
 		}
 		if score > bestScore {
 			best, bestScore = s, score

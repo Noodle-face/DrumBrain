@@ -16,6 +16,7 @@
     <div class="menu">
       <button id="btnMenu">☰</button>
       <div class="menu-list" id="menuList">
+        <button id="btnNewSession">New session</button>
         <button id="btnSaveSession">Save session…</button>
         <button id="btnOpenSession">Open session…</button>
         <button id="btnClearRiff">Remove riff</button>
@@ -30,10 +31,16 @@
 
 <main>
   <section class="chat">
+    <div class="chat-head">
+      <button id="btnChatLess" class="icon" title="Make the chat narrower">◂</button>
+      <span class="chat-title">Chat</span>
+      <button id="btnClearChat" title="Clear the conversation. Your takes, riff and settings stay.">🗑 Clear chat</button>
+      <button id="btnChatMore" class="icon" title="Make the chat wider">▸</button>
+    </div>
     <div id="messages" class="messages"></div>
     <div id="chips" class="chips"></div>
     <form id="chatForm" class="chat-input">
-      <textarea id="chatText" rows="2" placeholder="Describe what you want, e.g. &quot;heavier, with double bass in the second half&quot;"></textarea>
+      <textarea id="chatText" rows="3" placeholder="Describe what you want, e.g. &quot;heavier, with double bass in the second half&quot;"></textarea>
       <button type="submit" id="btnSend" class="primary">Send</button>
     </form>
   </section>
@@ -62,11 +69,15 @@
       <button id="btnUndo" title="Go back to the previous take">↶ Undo</button>
     </div>
 
+    <div class="grid-tools">
+      <span class="hint">Click a square to add or remove a hit · Shift-click: loud · Right-click: soft · Click a bar number to play from there</span>
+      <span id="riffShift" class="riff-shift" hidden title="If the drums sound shifted against your riff (for example your riff starts with a pickup note before beat 1), move beat 1.">Beat 1 of my riff:
+        <button id="btnShiftEarlier">◀ earlier</button><button id="btnShiftLater">later ▶</button></span>
+      <select id="addVoice" title="Add a row for a drum this groove doesn't use yet"></select>
+      <button id="btnClearEdits" hidden title="Remove all the hits you clicked in or out">✕ Clear my edits</button>
+    </div>
     <div class="grid-wrap" id="gridWrap">
       <canvas id="grid"></canvas>
-    </div>
-    <div class="riff-wrap" id="riffWrap" hidden>
-      <canvas id="riffCanvas"></canvas>
     </div>
 
     <div class="lower">
@@ -82,11 +93,26 @@
   </section>
 </main>
 
+<dialog id="riffPartDialog">
+  <form method="dialog" class="ref">
+    <h2>What is this riff for?</h2>
+    <p class="hint">Load it for the whole song (DrumBrain starts over from this riff), or for one part, like a chorus riff next to your verse riff. A part's kick can follow its own riff.</p>
+    <div id="riffPartButtons" class="part-buttons"></div>
+    <div class="row">
+      <label>New part <input id="riffNewPart" placeholder="e.g. chorus" size="14"></label>
+      <button type="button" id="riffNewPartGo">Use for a new part</button>
+    </div>
+    <div class="row end"><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
 <dialog id="refDialog">
   <form method="dialog" class="ref">
     <h2>Borrow a feel from a song</h2>
     <p class="hint">Pick a song file and the part you like. DrumBrain measures how the drums feel there (tempo, where the kick and snare land, how busy it is) and starts from the closest groove in its own library. It never copies the actual drum part.</p>
     <label class="file">Song file <input type="file" id="refFile" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a"></label>
+    <label class="link">…or a link / song name <input id="refLink" type="text" placeholder="https://youtube.com/…  or  Artist - Song title" size="40"></label>
+    <p class="hint">For links and song names, DrumBrain downloads only the part you pick (using the free program yt-dlp), measures it, and deletes it.</p>
     <canvas id="refWave" height="70"></canvas>
     <div class="row">
       <label>From <input id="refStart" value="0:30" size="6"></label>

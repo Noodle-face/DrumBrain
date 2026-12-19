@@ -132,6 +132,25 @@ func Analyze(c *audio.Clip, start, end, tempoHint float64) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return pick(ps), nil
+}
+
+// AnalyzeSection measures a whole clip that was cut from a song starting at
+// offset seconds (e.g. a section downloaded from a link), so the times in
+// the description refer to the song, not the clip.
+func AnalyzeSection(c *audio.Clip, offset, tempoHint float64) (*Result, error) {
+	ps, err := audio.AnalyzeDrums(c, 0, c.Duration(), tempoHint)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ps {
+		p.Start += offset
+		p.End += offset
+	}
+	return pick(ps), nil
+}
+
+func pick(ps []*audio.DrumProfile) *Result {
 	var best *Result
 	for i, p := range ps {
 		r := FromProfile(p)
@@ -143,7 +162,7 @@ func Analyze(c *audio.Clip, start, end, tempoHint float64) (*Result, error) {
 			best = r
 		}
 	}
-	return best, nil
+	return best
 }
 
 // FromProfile matches an existing profile (exported for tests).

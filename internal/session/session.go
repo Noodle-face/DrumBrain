@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Noodle-face/drumbrain/internal/fetch"
 	"github.com/Noodle-face/drumbrain/internal/groove"
 	"github.com/Noodle-face/drumbrain/internal/llm"
 	"github.com/Noodle-face/drumbrain/internal/reference"
@@ -53,19 +55,26 @@ type Reply struct {
 
 // Session is safe for concurrent use.
 type Session struct {
-	mu        sync.Mutex
-	Spec      spec.Spec         `json:"spec"`
-	Riff      *riff.Riff        `json:"riff,omitempty"`
-	Ref       *reference.Result `json:"reference,omitempty"`
-	Likes     []string          `json:"likes"`
-	Dislikes  []string          `json:"dislikes"`
-	History   []Turn            `json:"history"`
-	Takes     []*Take           `json:"takes"`
-	Dir       string            `json:"dir"`
+	mu   sync.Mutex
+	Spec spec.Spec         `json:"spec"`
+	Riff *riff.Riff        `json:"riff,omitempty"`
+	Ref  *reference.Result `json:"reference,omitempty"`
+	// PartRiffs are riffs loaded for single parts ("my chorus riff"), keyed by
+	// lower-case part name. Riff is the whole-song recording.
+	PartRiffs map[string]*riff.Riff `json:"part_riffs,omitempty"`
+	Likes     []string              `json:"likes"`
+	Dislikes  []string              `json:"dislikes"`
+	History   []Turn                `json:"history"`
+	Takes     []*Take               `json:"takes"`
+	Dir       string                `json:"dir"`
 	model     *llm.Client
 	modelOK   bool
 	modelNote string
 	lastCheck time.Time
+	// Fetch downloads part of a song when the user asks for one by link or
+	// name (nil = yt-dlp). pendingRef is a song waiting for its start/end times.
+	Fetch      fetch.Fetcher `json:"-"`
+	pendingRef string
 }
 
 // New creates a session that saves takes in dir. model may be nil to run
@@ -108,7 +117,7 @@ func (s *Session) Current() (*Take, error) {
 	defer s.mu.Unlock()
 	if t := s.current(); t != nil {
 		if t.Result == nil {
-			res, err := groove.Generate(t.Spec, s.Riff)
+			res, err := s.gen(t.Spec)
 			if err != nil {
 				return nil, err
 			}
@@ -126,7 +135,7 @@ func (s *Session) TakeByID(id int) (*Take, error) {
 	for _, t := range s.Takes {
 		if t.ID == id {
 			if t.Result == nil {
-				res, err := groove.Generate(t.Spec, s.Riff)
+				res, err := s.gen(t.Spec)
 				if err != nil {
 					return nil, err
 				}
@@ -160,14 +169,21 @@ func summarize(sp spec.Spec) string {
 		if sec.Snare != "style" {
 			p += ", snare " + strings.ReplaceAll(sec.Snare, "_", " ")
 		}
+		if n := len(sec.Edits); n > 0 {
+			p += fmt.Sprintf(", %d edit%s", n, plural(n))
+		}
 		parts = append(parts, p)
 	}
 	return fmt.Sprintf("%.0f BPM %s: %s", sp.Tempo, sp.TimeSignature, strings.Join(parts, " | "))
 }
 
 // generateLocked renders the current spec into a new take and writes its MIDI file.
+func (s *Session) gen(sp spec.Spec) (*groove.Result, error) {
+	return groove.GenerateParts(sp, s.Riff, s.PartRiffs)
+}
+
 func (s *Session) generateLocked(label string) (*Take, error) {
-	res, err := groove.Generate(s.Spec, s.Riff)
+	res, err := s.gen(s.Spec)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +241,11 @@ type modelAnswer struct {
 	Suggestions []string        `json:"suggestions"`
 	Likes       []string        `json:"likes"`
 	Dislikes    []string        `json:"dislikes"`
+	Reference   *struct {
+		Search string `json:"search"`
+		From   string `json:"from"`
+		To     string `json:"to"`
+	} `json:"reference"`
 }
 
 // Say handles a chat message from the user.
@@ -236,6 +257,19 @@ func (s *Session) Say(ctx context.Context, text string) (*Reply, error) {
 		return nil, errors.New("empty message")
 	}
 	s.say("user", text)
+	pending := s.pendingRef
+	s.pendingRef = ""
+	if r := s.songRequest(ctx, text, pending); r != nil {
+		return r, nil
+	}
+	// "What's a china?": the glossary is written for non-drummers and is
+	// always right; a small model's definition may not be.
+	if reQuestion.MatchString(strings.ToLower(text)) {
+		if exp := glossaryAnswer(text); exp != "" {
+			s.say("assistant", exp)
+			return &Reply{Text: exp, Suggestions: s.NextSteps()}, nil
+		}
+	}
 	if ok, _ := s.modelStatusLocked(ctx); ok {
 		r, err := s.sayWithModel(ctx, text)
 		if err == nil {
@@ -272,15 +306,35 @@ func (s *Session) sayWithModel(ctx context.Context, text string) (*Reply, error)
 	for _, h := range hist {
 		msgs = append(msgs, llm.Message{Role: h.Role, Content: h.Text})
 	}
-	msgs = append(msgs, llm.Message{Role: "user", Content: s.contextMessage() + "\nUSER SAYS: " + text})
+	// The phrase parser's reading of explicit requests ("blast beat at 160")
+	// is reliable; small models often drop it. Give it to the model as a hint
+	// and merge it into the model's own changes (the user's words win).
+	var hint json.RawMessage
+	hintReply := ""
+	if hp, hr, _, ok := s.fallbackParse(text); ok && len(hp) > 0 {
+		hint, _ = json.Marshal(hp)
+		if _, err := spec.ApplyPatch(s.Spec, hint); err != nil {
+			hint = nil
+		}
+		hintReply = hr
+	}
+	user := s.contextMessage() + "\nUSER SAYS: " + text
+	if hint != nil {
+		user += "\nPARSER HINT (settings that match the user's words; include them in \"changes\" unless the user clearly meant something else): " + string(hint)
+	}
+	msgs = append(msgs, llm.Message{Role: "user", Content: user})
 
+	schema := answerSchema()
 	var ans modelAnswer
 	var next spec.Spec
 	var problems []string
 	for attempt := 0; attempt < 2; attempt++ {
-		out, err := s.model.Chat(ctx, msgs, true)
+		out, err := s.model.ChatSchema(ctx, msgs, "drumbrain_answer", schema)
 		if err != nil {
 			return nil, err
+		}
+		if os.Getenv("DRUMBRAIN_DEBUG") != "" {
+			log.Printf("model answer (try %d): %s", attempt+1, out)
 		}
 		js := llm.ExtractJSON(out)
 		ans = modelAnswer{}
@@ -292,22 +346,38 @@ func (s *Session) sayWithModel(ctx context.Context, text string) (*Reply, error)
 			}
 			return nil, errors.New("the model did not return valid JSON")
 		}
-		next, err = spec.ApplyPatch(s.Spec, ans.Changes)
+		if hint != nil && ans.Generate != nil && !*ans.Generate && !reQuestion.MatchString(strings.ToLower(text)) {
+			// The parser understood a request but the model wants to change
+			// nothing (small models sometimes echo an example): use the parser.
+			if os.Getenv("DRUMBRAIN_DEBUG") != "" {
+				log.Printf("model ignored a clear request; using the phrase parser's reading")
+			}
+			yes := true
+			ans = modelAnswer{Reply: hintReply, Changes: json.RawMessage(`{}`), Generate: &yes}
+		}
+		next, err = spec.ApplyPatch(s.Spec, mergeHint(hint, guardPatch(text, ans.Changes, hint), s.Spec))
 		if err != nil {
 			problems = []string{err.Error()}
 		} else {
-			problems = next.Normalize()
+			problems = append(next.Normalize(), s.riffProblems(&next, attempt == 1)...)
 		}
 		if len(problems) == 0 || attempt == 1 {
 			break
 		}
 		msgs = append(msgs, llm.Message{Role: "assistant", Content: js},
-			llm.Message{Role: "user", Content: "Those changes had problems: " + strings.Join(problems, "; ") + ". Fix them and reply with the full JSON again."})
+			llm.Message{Role: "user", Content: "Those changes had problems: " + strings.Join(problems, "; ") + ". Fix them and reply with the full JSON again. The \"reply\" is for the user: describe the drums, not the fix."})
 	}
 	s.Likes = append(s.Likes, ans.Likes...)
 	s.Dislikes = append(s.Dislikes, ans.Dislikes...)
+	if ref := ans.Reference; ref != nil && strings.TrimSpace(ref.Search) != "" {
+		from, to := ref.From, ref.To
+		if f, t, ok := fetch.FindTimes(text); ok {
+			from, to = f, t
+		}
+		return s.referenceRequest(ctx, ref.Search, from, to), nil
+	}
 	reply := &Reply{Text: ans.Reply, Questions: ans.Questions, UsedModel: true}
-	gen := len(ans.Changes) > 0 && string(ans.Changes) != "{}" && string(ans.Changes) != "null"
+	gen := hint != nil || (len(ans.Changes) > 0 && string(ans.Changes) != "{}" && string(ans.Changes) != "null")
 	if ans.Generate != nil {
 		gen = *ans.Generate && (gen || s.current() == nil)
 	}
@@ -319,7 +389,12 @@ func (s *Session) sayWithModel(ctx context.Context, text string) (*Reply, error)
 		}
 		reply.Take = t
 		reply.Explain = t.Result.Explain
-		reply.Warnings = append(problems, t.Result.Warnings...)
+		// Problems left after the retry were corrected automatically and are
+		// in model terms ("unknown style"), so they are only logged.
+		if len(problems) > 0 && os.Getenv("DRUMBRAIN_DEBUG") != "" {
+			log.Printf("auto-corrected: %s", strings.Join(problems, "; "))
+		}
+		reply.Warnings = t.Result.Warnings
 	}
 	for _, sg := range ans.Suggestions {
 		if strings.TrimSpace(sg) != "" {
@@ -375,7 +450,8 @@ func (s *Session) LoadRiff(r *riff.Riff) (*Reply, error) {
 	if len(ideas) > 0 {
 		fmt.Fprintf(&text, "Here's a first idea, %s, because %s. Tap another idea below or tell me what you want.", ideas[0].Label, ideas[0].Why)
 	}
-	reply := &Reply{Text: text.String(), Questions: r.Questions, Take: t, Explain: append(r.Notes, t.Result.Explain...), Warnings: t.Result.Warnings}
+	notes := append(append([]string(nil), r.Notes...), "I treat your first strong note as beat 1. If the drums sound shifted against your riff (for example it starts with a pickup note), use \"Beat 1 of my riff\" above the grid.")
+	reply := &Reply{Text: text.String(), Questions: r.Questions, Take: t, Explain: append(notes, t.Result.Explain...), Warnings: t.Result.Warnings}
 	reply.Suggestions = append(ideas[min(1, len(ideas)):], s.NextSteps()...)
 	if len(reply.Suggestions) > 6 {
 		reply.Suggestions = reply.Suggestions[:6]
@@ -395,7 +471,7 @@ func plural(n int) string {
 func (s *Session) ClearRiff() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Riff = nil
+	s.Riff, s.PartRiffs = nil, nil
 	for i := range s.Spec.Sections {
 		if s.Spec.Sections[i].Kick == "follow_riff" {
 			s.Spec.Sections[i].Kick = "style"
@@ -408,6 +484,10 @@ func (s *Session) ClearRiff() {
 func (s *Session) LoadReference(ref *reference.Result) *Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.loadReferenceLocked(ref)
+}
+
+func (s *Session) loadReferenceLocked(ref *reference.Result) *Reply {
 	s.Ref = ref
 	use := Chip{Label: "Use this feel", Why: "start from the closest groove in my library", Changes: ref.Changes}
 	if s.Riff != nil {
@@ -490,6 +570,41 @@ func (s *Session) Undo() (*Reply, error) {
 	return s.Revert(id)
 }
 
+// NewSession starts over: default settings, no riff, no takes, no chat, a new
+// folder next to the current one. The old session stays on disk.
+func (s *Session) NewSession() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	parent := filepath.Dir(s.Dir)
+	stamp := time.Now().Format("2006-01-02_150405")
+	dir := filepath.Join(parent, stamp)
+	for i := 2; ; i++ {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			break
+		}
+		dir = filepath.Join(parent, fmt.Sprintf("%s_%d", stamp, i))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	s.Dir = dir
+	s.Spec = spec.Default()
+	s.Riff, s.Ref, s.PartRiffs = nil, nil, nil
+	s.Likes, s.Dislikes, s.History, s.Takes = nil, nil, nil, nil
+	s.pendingRef = ""
+	return nil
+}
+
+// ClearChat forgets the conversation (and what the model was told), but keeps
+// the takes, the riff, the settings and the user's likes and dislikes.
+func (s *Session) ClearChat() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.History = nil
+	s.pendingRef = ""
+	return s.saveLocked()
+}
+
 func (s *Session) saveLocked() error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -513,13 +628,13 @@ func (s *Session) Restore(data []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Spec, s.Riff, s.Ref = in.Spec, in.Riff, in.Ref
+	s.Spec, s.Riff, s.Ref, s.PartRiffs = in.Spec, in.Riff, in.Ref, in.PartRiffs
 	s.Likes, s.Dislikes, s.History, s.Takes = in.Likes, in.Dislikes, in.History, in.Takes
 	s.Spec.Normalize()
 	for _, t := range s.Takes {
 		t.Result = nil
 		t.File = filepath.Join(s.Dir, fmt.Sprintf("take_%03d.mid", t.ID))
-		if res, err := groove.Generate(t.Spec, s.Riff); err == nil {
+		if res, err := s.gen(t.Spec); err == nil {
 			t.Result = res
 			if b, err := res.Song.Bytes(); err == nil {
 				_ = os.WriteFile(t.File, b, 0o644)

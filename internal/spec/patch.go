@@ -41,6 +41,27 @@ func ApplyPatch(s Spec, patch json.RawMessage) (Spec, error) {
 	if replace && secPatches != nil {
 		sections = nil
 	}
+	// "Give me a verse and a chorus" while the song is still the single
+	// default part: that part becomes the first new one instead of staying
+	// around as an extra "main".
+	if len(sections) == 1 && !replace && len(removeList) == 0 {
+		if cur, ok := sections[0].(map[string]any); ok && strings.EqualFold(fmt.Sprint(cur["name"]), "main") {
+			var fresh []string
+			mentionsMain := false
+			for _, sp := range secPatches {
+				spm, _ := sp.(map[string]any)
+				name, _ := spm["name"].(string)
+				if strings.EqualFold(name, "main") {
+					mentionsMain = true
+				} else if name != "" {
+					fresh = append(fresh, name)
+				}
+			}
+			if !mentionsMain && len(fresh) >= 2 {
+				cur["name"] = fresh[0]
+			}
+		}
+	}
 	for _, sp := range secPatches {
 		spm, ok := sp.(map[string]any)
 		if !ok {
@@ -69,7 +90,19 @@ func ApplyPatch(s Spec, patch json.RawMessage) (Spec, error) {
 			if name == "" {
 				name = fmt.Sprintf("part %d", len(sections)+1)
 			}
-			fresh := toMap(Spec{Sections: []Section{DefaultSection(name, style, bars)}})["sections"].([]any)[0]
+			var fresh any
+			if style == "" && len(sections) > 0 {
+				// A new part with no groove named starts as a copy of the part
+				// before it ("add a chorus, 8 bars" keeps the current feel).
+				fresh = cloneAny(sections[len(sections)-1])
+				fm := fresh.(map[string]any)
+				fm["name"] = name
+				if _, ok := spm["bars"]; !ok {
+					spm["bars"] = fm["bars"]
+				}
+			} else {
+				fresh = toMap(Spec{Sections: []Section{DefaultSection(name, style, bars)}})["sections"].([]any)[0]
+			}
 			sections = append(sections, mergePatch(fresh, spm))
 		}
 	}
@@ -159,4 +192,11 @@ func mergePatch(target, patch any) any {
 		tm[k] = mergePatch(tm[k], v)
 	}
 	return tm
+}
+
+func cloneAny(v any) any {
+	b, _ := json.Marshal(v)
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
 }

@@ -42,8 +42,27 @@ func TestNormalizeFixesBadValues(t *testing.T) {
 	s.Tempo = 1000
 	s.TimeSignature = "4/5"
 	s.Sections[0].Kick = "banana"
+	s.DrumMap = "Some Band Some Song"
 	problems := s.Normalize()
-	if len(problems) != 3 || s.Tempo != 400 || s.TimeSignature != "4/4" || s.Sections[0].Kick != "style" {
+	if len(problems) != 4 || s.Tempo != 400 || s.TimeSignature != "4/4" || s.Sections[0].Kick != "style" || s.DrumMap != "gm" {
 		t.Fatalf("problems %v, spec %+v", problems, s)
+	}
+}
+
+func TestNewPartsFromTheDefaultPart(t *testing.T) {
+	s := Default()
+	s.Sections[0].Style = "blast_bomb"
+	// Two new parts at once: "main" becomes the first of them.
+	next, err := ApplyPatch(s, json.RawMessage(`{"sections":[{"name":"verse","bars":8},{"name":"chorus","bars":8,"style":"dbeat"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Sections) != 2 || next.Sections[0].Name != "verse" || next.Sections[0].Style != "blast_bomb" || next.Sections[1].Style != "dbeat" {
+		t.Fatalf("%+v", next.Sections)
+	}
+	// One new part: "main" stays, and the new part copies its groove.
+	next, _ = ApplyPatch(s, json.RawMessage(`{"sections":[{"name":"chorus"}]}`))
+	if len(next.Sections) != 2 || next.Sections[0].Name != "main" || next.Sections[1].Style != "blast_bomb" || next.Sections[1].Bars != s.Sections[0].Bars {
+		t.Fatalf("%+v", next.Sections)
 	}
 }

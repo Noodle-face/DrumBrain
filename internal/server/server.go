@@ -49,11 +49,17 @@ func New(s *session.Session, model, version string) *Server {
 	srv.mux.Handle("/", http.FileServer(http.FS(sub)))
 	srv.mux.HandleFunc("/api/state", srv.state)
 	srv.mux.HandleFunc("/api/chat", srv.chat)
+	srv.mux.HandleFunc("/api/chat/clear", srv.chatClear)
+	srv.mux.HandleFunc("/api/session/new", srv.sessionNew)
+	srv.mux.HandleFunc("/api/edit", srv.editHit)
+	srv.mux.HandleFunc("/api/riff/shift", srv.riffShift)
+	srv.mux.HandleFunc("/api/edit/clear", srv.editClear)
 	srv.mux.HandleFunc("/api/apply", srv.apply)
 	srv.mux.HandleFunc("/api/riff/audio", srv.riffAudio)
 	srv.mux.HandleFunc("/api/riff/midi", srv.riffMIDI)
 	srv.mux.HandleFunc("/api/riff/clear", srv.riffClear)
 	srv.mux.HandleFunc("/api/reference", srv.reference)
+	srv.mux.HandleFunc("/api/reference/link", srv.referenceLink)
 	srv.mux.HandleFunc("/api/rate", srv.rate)
 	srv.mux.HandleFunc("/api/revert", srv.revert)
 	srv.mux.HandleFunc("/api/undo", srv.undo)
@@ -133,6 +139,7 @@ type hitView struct {
 	Tick int       `json:"tick"`
 	Bar  int       `json:"bar"`
 	Fill bool      `json:"fill,omitempty"`
+	Edit bool      `json:"edit,omitempty"` // clicked in by the user
 }
 
 type sectionView struct {
@@ -160,6 +167,8 @@ type takeView struct {
 	Hits       []hitView            `json:"hits"`
 	Sections   []sectionView        `json:"sections"`
 	Voices     []kit.Voice          `json:"voices"`
+	AllVoices  []kit.Voice          `json:"all_voices"` // every drum, in grid order
+	Edits      int                  `json:"edits"`      // how many grid clicks the take carries
 	VoiceLabel map[kit.Voice]string `json:"voice_labels"`
 	BeatT      []float64            `json:"beat_t"`            // seconds of every quarter-note tick in the MIDI
 	BeatRT     []float64            `json:"beat_rt,omitempty"` // the same beats in the riff recording's time
@@ -172,11 +181,14 @@ func viewTake(t *session.Take) *takeView {
 	res := t.Result
 	v := &takeView{ID: t.ID, Summary: t.Summary, Rating: t.Rating, Tempo: res.Spec.Tempo, Num: res.Num, Den: res.Den,
 		PPQ: groove.PPQ, BarTicks: res.BarTicks, Bars: res.Bars, LeadIn: res.LeadInBars, Explain: res.Explain,
-		Warnings: res.Warnings, VoiceLabel: kit.Labels}
+		Warnings: res.Warnings, VoiceLabel: kit.Labels, AllVoices: kit.All}
+	for _, sec := range res.Spec.Sections {
+		v.Edits += len(sec.Edits)
+	}
 	v.Length = res.Seconds(res.Bars * res.BarTicks)
 	used := map[kit.Voice]bool{}
 	for _, h := range res.Hits {
-		hv := hitView{T: res.Seconds(h.Tick), V: h.Voice, Vel: h.Vel, Tick: h.Tick, Bar: h.Bar, Fill: h.Fill}
+		hv := hitView{T: res.Seconds(h.Tick), V: h.Voice, Vel: h.Vel, Tick: h.Tick, Bar: h.Bar, Fill: h.Fill, Edit: h.Edit}
 		if rt, ok := res.RiffSeconds(h.Tick); ok {
 			hv.RT = &rt
 		}
@@ -220,18 +232,19 @@ type takeRow struct {
 }
 
 type stateView struct {
-	Version     string              `json:"version"`
-	Spec        spec.Spec           `json:"spec"`
-	Riff        *riff.Riff          `json:"riff,omitempty"`
-	Reference   *reference.Result   `json:"reference,omitempty"`
-	Takes       []takeRow           `json:"takes"`
-	Current     *takeView           `json:"current"`
-	History     []session.Turn      `json:"history"`
-	Model       map[string]any      `json:"model"`
-	Styles      []styleView         `json:"styles"`
-	Options     map[string][]string `json:"options"`
-	Suggestions []session.Chip      `json:"suggestions"`
-	Dir         string              `json:"dir"`
+	Version     string                `json:"version"`
+	Spec        spec.Spec             `json:"spec"`
+	Riff        *riff.Riff            `json:"riff,omitempty"`
+	PartRiffs   map[string]*riff.Riff `json:"part_riffs,omitempty"`
+	Reference   *reference.Result     `json:"reference,omitempty"`
+	Takes       []takeRow             `json:"takes"`
+	Current     *takeView             `json:"current"`
+	History     []session.Turn        `json:"history"`
+	Model       map[string]any        `json:"model"`
+	Styles      []styleView           `json:"styles"`
+	Options     map[string][]string   `json:"options"`
+	Suggestions []session.Chip        `json:"suggestions"`
+	Dir         string                `json:"dir"`
 }
 
 func (srv *Server) buildState(ctx context.Context) (*stateView, error) {
@@ -246,6 +259,7 @@ func (srv *Server) buildState(ctx context.Context) (*stateView, error) {
 		st.Riff = s.Riff
 		st.Reference = s.Ref
 		st.History = s.History
+		st.PartRiffs = s.PartRiffs
 		st.Dir = s.Dir
 		for _, t := range s.Takes {
 			st.Takes = append(st.Takes, takeRow{ID: t.ID, Summary: t.Summary, Rating: t.Rating, Created: t.Created})
@@ -333,12 +347,19 @@ func (srv *Server) apply(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Changes json.RawMessage `json:"changes"`
 		Note    string          `json:"note"`
+		InPlace bool            `json:"in_place"` // quick controls: update the current take quietly
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	rep, err := srv.S.ApplyChanges(in.Changes, in.Note)
+	var rep *session.Reply
+	var err error
+	if in.InPlace {
+		rep, err = srv.S.ApplyInPlace(in.Changes)
+	} else {
+		rep, err = srv.S.ApplyChanges(in.Changes, in.Note)
+	}
 	srv.respond(w, r, rep, err)
 }
 
@@ -366,13 +387,26 @@ func (srv *Server) riffAudio(w http.ResponseWriter, r *http.Request) {
 	if start, end := floatParam(r, "start"), floatParam(r, "end"); end > start {
 		clip = clip.Slice(start, end)
 	}
-	rf, err := audio.AnalyzeRiff(clip, audio.Options{TempoHint: floatParam(r, "tempo"), Source: name})
+	hint := floatParam(r, "tempo")
+	if hint == 0 && r.URL.Query().Get("part") != "" {
+		// A riff for one part is played at the song's tempo (or half/double it).
+		hint = srv.S.SongTempo()
+	}
+	rf, err := audio.AnalyzeRiff(clip, audio.Options{TempoHint: hint, Source: name})
 	if err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	rep, err := srv.S.LoadRiff(rf)
+	rep, err := srv.loadRiff(r, rf)
 	srv.respond(w, r, rep, err)
+}
+
+// loadRiff loads rf for the whole song, or for one part with ?part=NAME.
+func (srv *Server) loadRiff(r *http.Request, rf *riff.Riff) (*session.Reply, error) {
+	if part := strings.TrimSpace(r.URL.Query().Get("part")); part != "" {
+		return srv.S.LoadPartRiff(part, rf)
+	}
+	return srv.S.LoadRiff(rf)
 }
 
 func (srv *Server) riffMIDI(w http.ResponseWriter, r *http.Request) {
@@ -389,7 +423,7 @@ func (srv *Server) riffMIDI(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	rep, err := srv.S.LoadRiff(rf)
+	rep, err := srv.loadRiff(r, rf)
 	srv.respond(w, r, rep, err)
 }
 
@@ -421,6 +455,31 @@ func (srv *Server) reference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	srv.respond(w, r, srv.S.LoadReference(res), nil)
+}
+
+// referenceLink pulls part of a song from a link or a song name (through
+// yt-dlp) because the user asked for it in the reference dialog.
+func (srv *Server) referenceLink(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	var in struct {
+		Source string  `json:"source"`
+		Start  float64 `json:"start"`
+		End    float64 `json:"end"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+		jsonErr(w, err, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+	defer cancel()
+	rep, err := srv.S.ReferenceFromSource(ctx, in.Source, in.Start, in.End)
+	if err != nil {
+		jsonErr(w, err, http.StatusBadRequest)
+		return
+	}
+	srv.respond(w, r, rep, nil)
 }
 
 func (srv *Server) rate(w http.ResponseWriter, r *http.Request) {
@@ -462,6 +521,70 @@ func (srv *Server) revert(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, err := srv.S.Revert(in.ID)
 	srv.respond(w, r, rep, err)
+}
+
+// editHit handles a click on the drum grid.
+func (srv *Server) editHit(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	var in struct {
+		Bar     int    `json:"bar"`
+		Tick    int    `json:"tick"`
+		Voice   string `json:"voice"`
+		Present bool   `json:"present"`
+		Mode    string `json:"mode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+		jsonErr(w, err, http.StatusBadRequest)
+		return
+	}
+	if in.Mode == "" {
+		in.Mode = "toggle"
+	}
+	rep, err := srv.S.EditHit(in.Bar, in.Tick, in.Voice, in.Present, in.Mode)
+	srv.respond(w, r, rep, err)
+}
+
+func (srv *Server) riffShift(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	var in struct {
+		Beats float64 `json:"beats"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+		jsonErr(w, err, http.StatusBadRequest)
+		return
+	}
+	rep, err := srv.S.ShiftRiff(in.Beats)
+	srv.respond(w, r, rep, err)
+}
+
+func (srv *Server) editClear(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	rep, err := srv.S.ClearEdits()
+	srv.respond(w, r, rep, err)
+}
+
+func (srv *Server) sessionNew(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	if err := srv.S.NewSession(); err != nil {
+		jsonErr(w, err, http.StatusInternalServerError)
+		return
+	}
+	srv.respond(w, r, &session.Reply{Suggestions: srv.S.NextSteps()}, nil)
+}
+
+func (srv *Server) chatClear(w http.ResponseWriter, r *http.Request) {
+	if !needPost(w, r) {
+		return
+	}
+	srv.respond(w, r, &session.Reply{Suggestions: srv.S.NextSteps()}, srv.S.ClearChat())
 }
 
 func (srv *Server) undo(w http.ResponseWriter, r *http.Request) {

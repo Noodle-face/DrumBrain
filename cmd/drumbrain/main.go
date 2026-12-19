@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Noodle-face/drumbrain/internal/audio"
+	"github.com/Noodle-face/drumbrain/internal/fetch"
 	"github.com/Noodle-face/drumbrain/internal/groove"
 	"github.com/Noodle-face/drumbrain/internal/llm"
 	"github.com/Noodle-face/drumbrain/internal/midi"
@@ -37,6 +38,7 @@ Usage:
   drumbrain gen "PROMPT"             make one MIDI file and exit
   drumbrain analyze RIFF             show what DrumBrain hears in a riff (WAV, MIDI, or MP3/FLAC with ffmpeg)
   drumbrain reference SONG FROM TO   borrow the feel of part of a song, e.g. song.wav 1:32 1:50
+                                     (SONG can also be a link or "Artist - Title"; needs yt-dlp)
   drumbrain styles                   list the built-in grooves
   drumbrain version
 
@@ -393,6 +395,9 @@ func referenceInto(s *session.Session, path, from, to string) (*session.Reply, e
 	if err != nil {
 		return nil, err
 	}
+	if isSongSource(path) {
+		return s.ReferenceFromSource(context.Background(), path, start, end)
+	}
 	clip, err := audio.Load(path)
 	if err != nil {
 		return nil, err
@@ -504,7 +509,7 @@ func runReference(args []string) error {
 	fs := flag.NewFlagSet("reference", flag.ExitOnError)
 	_ = fs.Parse(args)
 	if fs.NArg() < 3 {
-		return errors.New("usage: drumbrain reference SONG FROM TO   (times like 1:32)")
+		return errors.New("usage: drumbrain reference SONG FROM TO   (SONG is a file, a link, or a song name in quotes; times like 1:32)")
 	}
 	start, err := reference.ParseClock(fs.Arg(1))
 	if err != nil {
@@ -514,19 +519,40 @@ func runReference(args []string) error {
 	if err != nil {
 		return err
 	}
-	clip, err := audio.Load(fs.Arg(0))
-	if err != nil {
-		return err
-	}
-	res, err := reference.Analyze(clip, start, end, 0)
-	if err != nil {
-		return err
+	var res *reference.Result
+	if isSongSource(fs.Arg(0)) {
+		clip, title, err := fetch.Section(context.Background(), fs.Arg(0), start, end)
+		if err != nil {
+			return err
+		}
+		if res, err = reference.AnalyzeSection(clip, start, 0); err != nil {
+			return err
+		}
+		fmt.Printf("Listened to %q.\n", title)
+	} else {
+		clip, err := audio.Load(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		if res, err = reference.Analyze(clip, start, end, 0); err != nil {
+			return err
+		}
 	}
 	fmt.Println(res.Description)
 	for i, m := range res.Matches {
 		fmt.Printf("  %d. %s (%s) at %.0f BPM, match %.0f%%\n", i+1, m.Name, m.StyleID, m.Tempo, m.Score*100)
 	}
 	return nil
+}
+
+// isSongSource reports whether arg should be fetched (a link, or a song name
+// that isn't a file on disk) rather than opened as a file.
+func isSongSource(arg string) bool {
+	if fetch.IsURL(arg) {
+		return true
+	}
+	_, err := os.Stat(arg)
+	return err != nil && strings.Contains(arg, " ")
 }
 
 func runStyles() {

@@ -195,68 +195,12 @@ func AnalyzeRiff(c *Clip, o Options) (*riff.Riff, error) {
 	}
 
 	// Place attacks in musical time and decide straight vs triplet.
-	type placed struct {
-		pos float64
-		a   att
-	}
-	var pl []placed
+	var attacks []riff.Event
 	for _, a := range atts {
-		pl = append(pl, placed{pos: r.BeatAt(a.t), a: a})
+		attacks = append(attacks, riff.Event{Time: a.t, Strength: a.s, Low: a.lr >= medLR*0.85})
 	}
-	errStraight, errTrip, offbeat, tripBetter := 0.0, 0.0, 0, 0
-	for _, p := range pl {
-		frac := p.pos - math.Floor(p.pos)
-		es := math.Abs(frac*4 - math.Round(frac*4))
-		et := math.Abs(frac*3 - math.Round(frac*3))
-		errStraight += es * p.a.s / 4
-		errTrip += et * p.a.s / 3
-		if math.Round(frac*4) != 0 && math.Round(frac*4) != 4 {
-			offbeat++
-			if et/3 < es/4*0.6 {
-				tripBetter++
-			}
-		}
-	}
-	if len(pl) > 4 && errTrip < errStraight*0.7 {
-		r.Subdivision = "triplet"
-	}
-	grid := 4.0
-	if r.Subdivision == "triplet" {
-		grid = 3
-	}
-	for _, p := range pl {
-		q := math.Round(p.pos*grid) / grid
-		r.Events = append(r.Events, riff.Event{Beat: q, Raw: p.pos, Time: p.a.t, Strength: p.a.s,
-			Low: p.a.lr >= medLR*0.85})
-	}
-	// Drop anything before the downbeat by more than a beat (count-ins, noise).
-	kept := r.Events[:0]
-	for _, e := range r.Events {
-		if e.Beat >= -0.01 {
-			kept = append(kept, e)
-		}
-	}
-	r.Events = kept
-	sort.Slice(r.Events, func(i, j int) bool { return r.Events[i].Beat < r.Events[j].Beat })
-	// Merge attacks that snapped to the same grid slot.
-	merged := r.Events[:0]
-	for _, e := range r.Events {
-		if n := len(merged); n > 0 && math.Abs(merged[n-1].Beat-e.Beat) < 1e-6 {
-			if e.Strength > merged[n-1].Strength {
-				merged[n-1] = e
-			}
-			continue
-		}
-		merged = append(merged, e)
-	}
-	r.Events = merged
-	if len(r.Events) > 0 {
-		r.Beats = math.Floor(r.Events[len(r.Events)-1].Beat) + 1
-	}
-	if r.Beats < 1 {
-		r.Beats = float64(o.BeatsPerBar)
-	}
-	r.Feature = features(r, offbeat, tripBetter)
+	r.Attacks = attacks
+	PlaceAttacks(r, attacks, o.BeatsPerBar)
 
 	// Plain-English notes and questions.
 	if ambiguous {
@@ -374,4 +318,128 @@ func features(r *riff.Riff, _, tripBetter int) riff.Features {
 		f.GapRatio = 0
 	}
 	return f
+}
+
+// PlaceAttacks puts note attacks (Time, Strength, Low) into musical time on
+// r's beat grid: it decides straight 16ths vs triplets, snaps each attack to
+// the grid, drops anything before beat 1 (count-ins, pickups), merges
+// attacks that land on the same slot and updates Events, Beats and Feature.
+func PlaceAttacks(r *riff.Riff, atts []riff.Event, beatsPerBar int) {
+	if beatsPerBar <= 0 {
+		beatsPerBar = 4
+	}
+	type placed struct {
+		pos float64
+		a   riff.Event
+	}
+	var pl []placed
+	for _, a := range atts {
+		pl = append(pl, placed{pos: r.BeatAt(a.Time), a: a})
+	}
+	errStraight, errTrip, offbeat, tripBetter := 0.0, 0.0, 0, 0
+	for _, p := range pl {
+		frac := p.pos - math.Floor(p.pos)
+		es := math.Abs(frac*4 - math.Round(frac*4))
+		et := math.Abs(frac*3 - math.Round(frac*3))
+		errStraight += es * p.a.Strength / 4
+		errTrip += et * p.a.Strength / 3
+		if math.Round(frac*4) != 0 && math.Round(frac*4) != 4 {
+			offbeat++
+			if et/3 < es/4*0.6 {
+				tripBetter++
+			}
+		}
+	}
+	r.Subdivision = "16th"
+	if len(pl) > 4 && errTrip < errStraight*0.7 {
+		r.Subdivision = "triplet"
+	}
+	grid := 4.0
+	if r.Subdivision == "triplet" {
+		grid = 3
+	}
+	r.Events = nil
+	for _, p := range pl {
+		q := math.Round(p.pos*grid) / grid
+		r.Events = append(r.Events, riff.Event{Beat: q, Raw: p.pos, Time: p.a.Time, Strength: p.a.Strength, Low: p.a.Low})
+	}
+	// Drop anything before the downbeat by more than a beat (count-ins, noise).
+	kept := r.Events[:0]
+	for _, e := range r.Events {
+		if e.Beat >= -0.01 {
+			kept = append(kept, e)
+		}
+	}
+	r.Events = kept
+	sort.Slice(r.Events, func(i, j int) bool { return r.Events[i].Beat < r.Events[j].Beat })
+	// Merge attacks that snapped to the same grid slot.
+	merged := r.Events[:0]
+	for _, e := range r.Events {
+		if n := len(merged); n > 0 && math.Abs(merged[n-1].Beat-e.Beat) < 1e-6 {
+			if e.Strength > merged[n-1].Strength {
+				merged[n-1] = e
+			}
+			continue
+		}
+		merged = append(merged, e)
+	}
+	r.Events = merged
+	r.Beats = 0
+	if len(r.Events) > 0 {
+		r.Beats = math.Floor(r.Events[len(r.Events)-1].Beat) + 1
+	}
+	if r.Beats < 1 {
+		r.Beats = float64(beatsPerBar)
+	}
+	r.Feature = features(r, offbeat, tripBetter)
+}
+
+// ShiftDownbeat moves beat 1 of the riff by beats (positive = later, e.g.
+// 0.5 when the riff starts with an 8th-note pickup) relative to what the
+// analysis found, and re-places the notes. Shifts are absolute: calling it
+// with 0 goes back to the analysis. Riffs analysed before attacks were kept
+// use their events instead.
+func ShiftDownbeat(r *riff.Riff, beats float64, beatsPerBar int) {
+	if r.Base == nil {
+		atts := r.Attacks
+		if len(atts) == 0 {
+			atts = append([]riff.Event(nil), r.Events...)
+		}
+		r.Base = &riff.Base{BeatTimes: append([]float64(nil), r.BeatTimes...), DownbeatIndex: r.DownbeatIndex, Attacks: atts}
+	}
+	b := r.Base
+	r.Shift = beats
+	k := int(math.Floor(beats))
+	f := beats - float64(k)
+	bt := b.BeatTimes
+	if len(bt) >= 2 && f > 1e-9 {
+		nb := make([]float64, len(bt))
+		for i := range bt {
+			if i+1 < len(bt) {
+				nb[i] = bt[i] + f*(bt[i+1]-bt[i])
+			} else {
+				nb[i] = bt[i] + f*(bt[i]-bt[i-1])
+			}
+		}
+		bt = nb
+	} else {
+		bt = append([]float64(nil), bt...)
+	}
+	r.BeatTimes = bt
+	d := b.DownbeatIndex + k
+	if d < 0 {
+		// Beat 1 before the first tracked beat: extend the grid backwards.
+		period := 60 / math.Max(r.Tempo, 1)
+		if len(bt) >= 2 {
+			period = bt[1] - bt[0]
+		}
+		for ; d < 0; d++ {
+			r.BeatTimes = append([]float64{r.BeatTimes[0] - period}, r.BeatTimes...)
+		}
+	}
+	if d >= len(r.BeatTimes) {
+		d = len(r.BeatTimes) - 1
+	}
+	r.DownbeatIndex = d
+	PlaceAttacks(r, b.Attacks, beatsPerBar)
 }

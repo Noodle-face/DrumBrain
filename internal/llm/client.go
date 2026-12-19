@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,9 @@ type Message struct {
 type Client struct {
 	cfg  Config
 	http *http.Client
+	// noSchema is set once the server has refused a JSON schema, so later
+	// calls go straight to plain JSON mode.
+	noSchema atomic.Bool
 }
 
 // New creates a client.
@@ -132,14 +136,48 @@ var thinkRE = regexp.MustCompile(`(?s)<think>.*?</think>`)
 // Chat sends messages and returns the assistant's text. With jsonMode the
 // server is asked for a JSON object (supported by Ollama, llama.cpp, vLLM).
 func (c *Client) Chat(ctx context.Context, msgs []Message, jsonMode bool) (string, error) {
+	var format any
+	if jsonMode {
+		format = map[string]string{"type": "json_object"}
+	}
+	return c.chat(ctx, msgs, format)
+}
+
+// ChatSchema asks for JSON that follows schema. Servers that support it
+// (Ollama, llama.cpp, LM Studio, vLLM) then can only produce valid values,
+// which keeps small models on track. Servers that refuse it get plain JSON mode.
+func (c *Client) ChatSchema(ctx context.Context, msgs []Message, name string, schema any) (string, error) {
+	if !c.noSchema.Load() {
+		format := map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": name, "schema": schema, "strict": true}}
+		out, err := c.chat(ctx, msgs, format)
+		var se *statusError
+		if err == nil || !errors.As(err, &se) || (se.code != http.StatusBadRequest && se.code != http.StatusUnprocessableEntity) {
+			return out, err
+		}
+		c.noSchema.Store(true)
+	}
+	return c.Chat(ctx, msgs, true)
+}
+
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+func (c *Client) chat(ctx context.Context, msgs []Message, format any) (string, error) {
 	body := map[string]any{
 		"model":       c.cfg.Model,
 		"messages":    msgs,
 		"temperature": 0.3,
 		"stream":      false,
+		// Answers are a few hundred tokens. The cap stops a model that runs
+		// away (e.g. endless whitespace under a JSON grammar) within seconds.
+		"max_tokens": 1200,
 	}
-	if jsonMode {
-		body["response_format"] = map[string]string{"type": "json_object"}
+	if format != nil {
+		body["response_format"] = format
 	}
 	resp, err := c.req(ctx, http.MethodPost, "/chat/completions", body)
 	if err != nil {
@@ -147,6 +185,9 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, jsonMode bool) (strin
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+		return "", &statusError{code: resp.StatusCode, msg: fmt.Sprintf("language model error %s: %s", resp.Status, strings.TrimSpace(string(data)))}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("language model error %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}

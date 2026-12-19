@@ -8,7 +8,7 @@ It's meant for getting **ideas and a solid starting point** quickly, not for alb
 
 - 🎸 **Fits your riff.** Finds the tempo even if you drift off the click, hears where your notes land, and can lock the kick to your chugs.
 - 💬 **Talk to it.** A free local AI model (via [Ollama](https://ollama.com)) turns plain-English requests into drum settings. With no model installed, it still understands common phrases, and every button works.
-- 🧠 **Knows real grooves.** 41 built-in grooves across metal, punk, rock, pop, funk, hip-hop, electronic, reggae, Latin, jazz, blues and country, each explained in plain English.
+- 🧠 **Knows real grooves.** 47 built-in grooves across metal, punk, rock, pop, funk, hip-hop, electronic, reggae, Latin, jazz, blues and country, each explained in plain English.
 - 💡 **Suggests things.** Grooves that suit your riff ("your riff gallops, so try a galloping kick") and one-tap next steps after every take.
 - 🎧 **Borrows a feel from a song.** Point it at part of a song (say 1:32–1:50) and it picks the closest groove from its own library at that tempo. It never copies the song's drum part.
 - ▶️ **GUI with a player.** Chat, drum-grid view, playback along with your riff, takes you can rate 👍/👎 and go back to, MIDI export, saved sessions.
@@ -51,7 +51,7 @@ Your browser opens the app (it only listens on `127.0.0.1`). Takes are saved as 
 
 1. **Load a riff** (🎸). WAV, MP3, FLAC and OGG all work in the app, and MIDI riffs (from Guitar Pro or a DAW) work too. A dry/DI signal works best. Start playing on beat 1.
 2. DrumBrain reports the tempo and feel, suggests grooves that suit the riff, and makes a first take. If it's unsure (for example whether you're at 90 or 180 BPM), it asks.
-3. **Press ▶** and turn on *Play with my riff* to hear both together. Click a bar in the grid to start playback there.
+3. **Press ▶** and turn on *Play with my riff* to hear both together. Click a bar number in the grid to start playback there. If the drums sound shifted against your riff (for example it starts with a pickup note), use **Beat 1 of my riff: ◀ earlier / later ▶** above the grid.
 4. **Refine it.** Type what you want, or tap a suggestion. Some examples:
    - `blast beat at 160 with double bass and crash on 1 and 3`
    - `make the kick follow my riff`
@@ -60,12 +60,20 @@ Your browser opens the app (it only listens on `127.0.0.1`). Takes are saved as 
    - `fills every 4 bars` / `no fills`
    - `looser, more human` / `tight and robotic`
    - `what's a ghost note?`
-5. **Rate takes** 👍/👎. It remembers what you like. ↺ returns to any earlier take.
-6. **Export MIDI** and drag it into EZdrummer 3 (or any drum plugin or DAW drum track).
+5. **Click the grid** to change single hits: click a square to add or remove a hit, Shift-click for a loud hit, right-click for a soft one. *＋ Add a drum* gives you a row for a drum the groove doesn't use yet (a china, a cowbell…). Your clicks stay through tempo and groove changes and go into the MIDI; *Clear my edits* removes them.
+6. **Tweak** tempo, time signature, groove, bars and feel with the controls above the grid. These update the take you're on; chat requests, ideas and 🎲 Variation make a new take.
+7. **Rate takes** 👍/👎. It remembers what you like. ↺ returns to any earlier take.
+8. **Export MIDI** and drag it into EZdrummer 3 (or any drum plugin or DAW drum track).
+
+**A riff per part.** Once your song has several parts (verse, chorus…), 🎸 asks what the riff is for: the whole song, or one part. A part's kick can then follow its own riff, and playback plays each part's riff under it.
+
+**Exact hits by counting.** `kick on 1 and the and of 2, snare on 3` or `hats on every 8th` set exact one-bar patterns. Drummers count a bar as "1 e and a 2 e and a…".
+
+The chat panel can be made wider or hidden with ◂ ▸, and *Clear chat* starts the conversation over without touching your takes. ☰ → *New session* starts completely fresh (the old one stays in its folder).
 
 **Follow my timing.** If you recorded without a click, turn this on. The MIDI then gets a tempo map that speeds up and slows down with your playing, and starts with one empty count-in bar so it lines up with your recording when both start at zero in your DAW.
 
-**Reference song** (🎧). Load a song you own, pick a section, and press *Analyze*. DrumBrain measures the tempo, whether the snare is on 2 and 4 or half-time, how busy the kick is, straight vs. triplet feel and the cymbal rate. It then starts from its closest *library* groove. It keeps only averages, never the notes, so the result is your own part with a similar feel. Dense real mixes are harder than clean demos, so treat the match as a starting guess and use the alternatives it offers.
+**Reference song** (🎧). Load a song you own, pick a section, and press *Analyze*. DrumBrain measures the tempo, whether the snare is on 2 and 4 or half-time, how busy the kick is, straight vs. triplet feel and the cymbal rate. It then starts from its closest *library* groove. It keeps only averages, never the notes, so the result is your own part with a similar feel. Instead of a file you can paste a link (YouTube and most other sites) or type `Artist - Song title`, or just say it in the chat: `pull in Hypocrisy - Roswell 47 from 1:32 to 1:50`. DrumBrain then downloads only that part with [yt-dlp](https://github.com/yt-dlp/yt-dlp), a free program you install yourself (`pip install yt-dlp`, `winget install yt-dlp` or your package manager; it also needs ffmpeg). It deletes the audio once it has measured the feel. DrumBrain only goes online when you ask it to. Dense real mixes are harder than clean demos, so treat the match as a starting guess and use the alternatives it offers.
 
 ## Command line
 
@@ -75,6 +83,7 @@ drumbrain gen "d-beat at 180" -o dbeat.mid       # one-shot
 drumbrain gen -riff riff.wav "heavier, kick follows my riff" -o drums.mid -preview mix.wav
 drumbrain analyze riff.wav                       # tempo, feel, bar-by-bar attacks, groove ideas
 drumbrain reference song.wav 1:32 1:50           # borrow a feel
+drumbrain reference "Artist - Title" 1:32 1:50   # ...or from a link / song name (needs yt-dlp)
 drumbrain styles                                 # list the grooves
 ```
 
@@ -88,9 +97,9 @@ In the terminal, MP3 and FLAC need `ffmpeg` on your PATH; WAV and MIDI never do.
 
 ## Grooves
 
-- **Metal**: `blast_traditional`, `blast_hammer`, `blast_bomb`, `blast_gravity`, `skank`, `gallop`, `double_bass`, `double_bass_triplet`, `double_bass_shuffle`, `metal_groove`, `groove_metal`, `breakdown`, `djent`, `doom`, `tribal`
+- **Metal**: `blast_traditional`, `blast_hammer`, `blast_bomb`, `blast_gravity`, `skank`, `gallop`, `double_bass`, `double_bass_triplet`, `double_bass_shuffle`, `metal_groove`, `groove_metal`, `nu_metal`, `industrial`, `hardcore_two_step`, `halftime_double_bass`, `prog_seven` (7/4), `breakdown`, `djent`, `doom`, `tribal`
 - **Punk**: `punk`, `polka`, `dbeat`
-- **Rock**: `rock`, `hard_rock`, `halftime`, `six_eight`
+- **Rock**: `rock`, `hard_rock`, `halftime`, `post_punk`, `six_eight`
 - **Pop**: `ballad`, `motown`, `waltz`
 - **Funk**: `funk`, `halftime_shuffle`
 - **Hip-hop**: `boom_bap`, `trap`
@@ -123,17 +132,16 @@ your words ──► local LLM ─► JSON settings patch ─► validate ──
 - `internal/server`: the local web GUI (embedded HTML/JS with a WebAudio drum synth)
 - `cmd/drumbrain`: the command line
 
-## Limitations (v0.1)
+## Limitations
 
-- Riff analysis assumes the riff **starts on beat 1** and is in a steady meter. Riffs with a pickup note or heavy rubato may need a tempo hint (`drumbrain analyze -tempo 140 riff.wav`) or a click track.
+- Riff analysis treats the first strong note as **beat 1** and assumes a steady meter. For a pickup, move beat 1 with the buttons above the grid; heavy rubato may need a tempo hint (`drumbrain analyze -tempo 140 riff.wav`) or a click track.
 - Reference-song matching was tested on synthetic mixes. Real, dense productions will sometimes pick a neighbouring groove, which is why it always offers alternatives.
-- The AI's replies depend on the local model. Larger models follow instructions better; invalid answers are retried once and then fall back to the phrase parser.
-- Notes can't be edited by hand in the grid yet. Ask in the chat, or set exact patterns.
+- The AI's replies depend on the local model. With small models DrumBrain keeps them on track: the phrase parser's reading of clear requests ("blast beat at 160") is passed to the model and wins over it, the model can only pick real grooves and settings (a JSON schema), and changes nobody asked for (a new tempo, say) are dropped. Run with `DRUMBRAIN_DEBUG=1` to log what the model answers.
 - Only the General MIDI map is built in.
 
 ## Roadmap ideas
 
-Editing notes in the grid · more grooves and fills per genre · per-section riff loading · drum maps for specific plugins · a native window wrapper · smarter downbeat detection.
+Real sampled drums for playback · drum maps for specific plugins · smarter downbeat detection · a native window wrapper.
 
 ## Development
 

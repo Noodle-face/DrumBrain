@@ -33,6 +33,19 @@ type Riff struct {
 	Questions     []string  `json:"questions,omitempty"`
 	Notes         []string  `json:"notes,omitempty"` // plain-English observations
 	Feature       Features  `json:"features"`
+	// Every note attack found (including any before beat 1), so beat 1 can be
+	// moved later without the audio. Shift is how far beat 1 was moved from
+	// what the analysis found, in beats; Base keeps the analysis's own grid.
+	Attacks []Event `json:"attacks,omitempty"`
+	Shift   float64 `json:"shift,omitempty"`
+	Base    *Base   `json:"base,omitempty"`
+}
+
+// Base is the beat grid as first analysed.
+type Base struct {
+	BeatTimes     []float64 `json:"beat_times"`
+	DownbeatIndex int       `json:"downbeat_index"`
+	Attacks       []Event   `json:"attacks"`
 }
 
 // Features are coarse descriptors used to suggest grooves.
