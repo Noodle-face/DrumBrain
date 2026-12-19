@@ -20,23 +20,66 @@ var pullRE = regexp.MustCompile(`(?i)^\s*(?:please\s+|can you\s+|could you\s+)?(
 
 var clockRE = regexp.MustCompile(`\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?`)
 
+// likeSongRE catches "something like the intro drumming to Square Hammer by
+// Ghost": a song named by title and artist as the model for the drums.
+var likeSongRE = regexp.MustCompile(`(?i)(?:like|similar to|sounds? like|in the style of|the feel of|inspired by)\s+(?:the\s+(?:\w+\s+){0,2}(?:drumming|drums|beat|groove|part|section|intro|verse|chorus|bridge|outro|breakdown)\s+(?:to|of|in|from|on)\s+)?["']?(.+?)["']?\s+by\s+(.+?)\s*(?:[.!?]|$)`)
+
+// Words that make "X by Y" a drum description, not a song title.
+var notATitleRE = regexp.MustCompile(`(?i)\b(beat|groove|blast|fill|kick|snare|drums?|cymbal|hi-?hat|tempo|bpm|feel|pattern)\b`)
+
+// Song parts DrumBrain can find by itself (the start of the song).
+var introRE = regexp.MustCompile(`(?i)\b(intro|beginning|start of (?:the|that|it)|first (?:\d+|thirty|30) seconds|opening)\b`)
+
+// Song parts it can't find by itself.
+var otherPartRE = regexp.MustCompile(`(?i)\b(verse|chorus|bridge|outro|breakdown|solo|pre-?chorus|riff|middle|ending|end)\b`)
+
+// "from that link", "of the same song", "it", or nothing but times.
+var refersBackRE = regexp.MustCompile(`(?i)\b(?:that|this|the|same)\s+(?:link|song|video|track|url|youtube|one)\b|\b(?:it|youtube)\b`)
+
 // songRequest handles messages that ask for a song: a link anywhere in the
-// text, an explicit "pull in ..." command, or start/end times answering an
-// earlier "which part?" question. It returns nil for anything else.
+// text, an explicit "pull in ...", "like <title> by <artist>", or start/end
+// times (or "the intro") answering an earlier "which part?" or pointing
+// back at the last song. It returns nil for anything else.
 func (s *Session) songRequest(ctx context.Context, text, pending string) *Reply {
 	from, to, hasTimes := fetch.FindTimes(text)
+	intro := introRE.MatchString(text)
 	src := fetch.FindURL(text)
 	if src == "" {
 		if m := pullRE.FindStringSubmatch(text); m != nil {
 			src = cleanQuery(m[1])
 		}
 	}
-	if src == "" && pending != "" && hasTimes {
-		src = pending
+	if src == "" {
+		if m := likeSongRE.FindStringSubmatch(text); m != nil && !notATitleRE.MatchString(m[1]) {
+			src = cleanQuery(m[2]) + " - " + cleanQuery(m[1])
+		}
+	}
+	if src == "" && pending != "" {
+		switch {
+		case hasTimes || intro:
+			src = pending
+		case otherPartRE.MatchString(text) && len(strings.Fields(text)) <= 6:
+			// "the chorus": DrumBrain can't find song parts by itself yet.
+			s.pendingRef = pending
+			q := "I can't find that part of the song by myself yet. Give me its start and end time, like 1:02 to 1:30 (on YouTube, the time shows under the video), or say \"the intro\" for the first 30 seconds."
+			s.say("assistant", q)
+			return &Reply{Text: q, Questions: []string{q}}
+		}
+	}
+	if src == "" && s.lastSong != "" && hasTimes {
+		rest := strings.TrimSpace(clockRE.ReplaceAllString(text, ""))
+		rest = strings.Trim(trailingJoinRE.ReplaceAllString(rest, ""), " -–,.")
+		if refersBackRE.MatchString(text) || len(strings.Fields(rest)) <= 2 {
+			src = s.lastSong
+		}
 	}
 	if src == "" {
 		return nil
 	}
+	if !hasTimes && intro {
+		from, to = "0:00", "0:30"
+	}
+	s.lastSong = src
 	return s.referenceRequest(ctx, src, from, to)
 }
 
@@ -67,7 +110,7 @@ func (s *Session) referenceRequest(ctx context.Context, source, from, to string)
 		if !fetch.IsURL(source) {
 			what = fmt.Sprintf("%q", source)
 		}
-		q := fmt.Sprintf("Which part of %s should I listen to? Give me a start and end time, like 1:32 to 1:50 (10 to 30 seconds of the part you like works best).", what)
+		q := fmt.Sprintf("Which part of %s should I listen to? Give me a start and end time, like 1:32 to 1:50 (10 to 30 seconds of the part you like works best), or say \"the intro\".", what)
 		s.say("assistant", q)
 		return &Reply{Text: q, Questions: []string{q}}
 	}

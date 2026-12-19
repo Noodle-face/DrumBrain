@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,6 +123,9 @@ func Section(ctx context.Context, source string, start, end float64) (*audio.Cli
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.wav"))
 	if len(files) == 0 {
+		if os.Getenv("DRUMBRAIN_DEBUG") != "" {
+			log.Printf("yt-dlp %q gave no audio: stdout %q stderr %q", args, out.String(), errb.String())
+		}
 		return nil, "", errors.New("I couldn't find that song; try a direct link")
 	}
 	clip, err := audio.Load(files[0])

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Noodle-face/drumbrain/internal/audio"
+	"github.com/Noodle-face/drumbrain/internal/fetch"
 	"github.com/Noodle-face/drumbrain/internal/groove"
 	"github.com/Noodle-face/drumbrain/internal/kit"
 	"github.com/Noodle-face/drumbrain/internal/midi"
@@ -39,8 +40,14 @@ type Server struct {
 	S       *session.Session
 	Model   string
 	Version string
-	mux     *http.ServeMux
+	// NoSongLinks is set by the web version, which can't run yt-dlp: song
+	// links in chat get a plain-English answer instead of a download.
+	NoSongLinks bool
+	mux         *http.ServeMux
 }
+
+// NoSongLinksText answers song links in the web version.
+const NoSongLinksText = "Song links work in the desktop version of DrumBrain. Here you can load an audio file of the song instead: press 🎧 Reference song and pick the file."
 
 // New builds the handler.
 func New(s *session.Session, model, version string) *Server {
@@ -67,6 +74,11 @@ func New(s *session.Session, model, version string) *Server {
 	srv.mux.HandleFunc("/api/session", srv.sessionFile)
 	return srv
 }
+
+// InProcess returns the handler without the localhost Host and Origin
+// checks, for the web version, where requests never leave the page (they are
+// handed straight to Go inside the browser tab, not sent over a network).
+func (srv *Server) InProcess() http.Handler { return srv.mux }
 
 func (srv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Only this machine may talk to the app, and only from our own pages.
@@ -334,6 +346,10 @@ func (srv *Server) chat(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
+	if srv.NoSongLinks && fetch.FindURL(in.Text) != "" {
+		srv.respond(w, r, &session.Reply{Text: NoSongLinksText, Suggestions: srv.S.NextSteps()}, nil)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	rep, err := srv.S.Say(ctx, in.Text)
@@ -470,6 +486,10 @@ func (srv *Server) referenceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
+		return
+	}
+	if srv.NoSongLinks {
+		jsonErr(w, errors.New(NoSongLinksText), http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)

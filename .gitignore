@@ -5,3 +5,4 @@
 *.mid
 !examples/*.mid
 .DS_Store
+/.claude/worktrees/

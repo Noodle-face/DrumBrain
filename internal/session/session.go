@@ -75,13 +75,17 @@ type Session struct {
 	// name (nil = yt-dlp). pendingRef is a song waiting for its start/end times.
 	Fetch      fetch.Fetcher `json:"-"`
 	pendingRef string
+	lastSong   string // the last song asked about, for "0:30 to 1:00 of that song"
 }
 
 // New creates a session that saves takes in dir. model may be nil to run
-// without a language model.
+// without a language model. An empty dir keeps everything in memory (the web
+// version, where there is no file system).
 func New(dir string, model *llm.Client) (*Session, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
 	}
 	return &Session{Spec: spec.Default(), Dir: dir, model: model}, nil
 }
@@ -198,7 +202,7 @@ func (s *Session) generateLocked(label string) (*Take, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(t.File, data, 0o644); err != nil {
+	if err := s.writeFile(t.File, data); err != nil {
 		return nil, err
 	}
 	s.Takes = append(s.Takes, t)
@@ -489,7 +493,7 @@ func (s *Session) LoadReference(ref *reference.Result) *Reply {
 
 func (s *Session) loadReferenceLocked(ref *reference.Result) *Reply {
 	s.Ref = ref
-	use := Chip{Label: "Use this feel", Why: "start from the closest groove in my library", Changes: ref.Changes}
+	changes := ref.Changes
 	if s.Riff != nil {
 		// Keep the riff's tempo and length; borrow only the groove.
 		var c map[string]any
@@ -502,16 +506,37 @@ func (s *Session) loadReferenceLocked(ref *reference.Result) *Reply {
 			}
 		}
 		delete(c, "sections")
-		use.Changes, _ = json.Marshal(c)
-		use.Why += " (keeping your riff's tempo)"
+		changes, _ = json.Marshal(c)
+	} else if len(s.Spec.Sections) > 1 {
+		// Several parts: the borrowed feel goes to all of them.
+		var c map[string]any
+		_ = json.Unmarshal(ref.Changes, &c)
+		if secs, ok := c["sections"].([]any); ok && len(secs) > 0 {
+			if m, ok := secs[0].(map[string]any); ok {
+				delete(m, "name")
+				c["all_sections"] = m
+			}
+		}
+		delete(c, "sections")
+		changes, _ = json.Marshal(c)
 	}
-	chips := []Chip{use}
+	var alts []Chip
 	for _, m := range ref.Matches[1:] {
-		chips = append(chips, styleChip(m.StyleID, m.Tempo, "another close match"))
+		alts = append(alts, styleChip(m.StyleID, m.Tempo, "another close match"))
 	}
-	text := ref.Description
-	s.say("assistant", text)
-	return &Reply{Text: text, Suggestions: chips}
+	// The description promises "I'll start from my X groove", so do it.
+	r, err := s.applyLocked(changes, ref.Description)
+	if err != nil {
+		text := ref.Description
+		s.say("assistant", text)
+		use := Chip{Label: "Use this feel", Why: "start from the closest groove in my library", Changes: changes}
+		return &Reply{Text: text, Suggestions: append([]Chip{use}, alts...)}
+	}
+	r.Suggestions = append(alts, r.Suggestions...)
+	if len(r.Suggestions) > 5 {
+		r.Suggestions = r.Suggestions[:5]
+	}
+	return r
 }
 
 // Rate records how the user felt about a take.
@@ -575,6 +600,21 @@ func (s *Session) Undo() (*Reply, error) {
 func (s *Session) NewSession() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Dir != "" {
+		if err := s.newDirLocked(); err != nil {
+			return err
+		}
+	}
+	s.Spec = spec.Default()
+	s.Riff, s.Ref, s.PartRiffs = nil, nil, nil
+	s.Likes, s.Dislikes, s.History, s.Takes = nil, nil, nil, nil
+	s.pendingRef = ""
+	s.lastSong = ""
+	return nil
+}
+
+// newDirLocked makes a new session folder next to the current one.
+func (s *Session) newDirLocked() error {
 	parent := filepath.Dir(s.Dir)
 	stamp := time.Now().Format("2006-01-02_150405")
 	dir := filepath.Join(parent, stamp)
@@ -588,10 +628,6 @@ func (s *Session) NewSession() error {
 		return err
 	}
 	s.Dir = dir
-	s.Spec = spec.Default()
-	s.Riff, s.Ref, s.PartRiffs = nil, nil, nil
-	s.Likes, s.Dislikes, s.History, s.Takes = nil, nil, nil, nil
-	s.pendingRef = ""
 	return nil
 }
 
@@ -602,10 +638,23 @@ func (s *Session) ClearChat() error {
 	defer s.mu.Unlock()
 	s.History = nil
 	s.pendingRef = ""
+	s.lastSong = ""
 	return s.saveLocked()
 }
 
+// writeFile saves data in the session folder. With no folder (the web
+// version) takes live in memory only and nothing is written.
+func (s *Session) writeFile(path string, data []byte) error {
+	if s.Dir == "" {
+		return nil
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
 func (s *Session) saveLocked() error {
+	if s.Dir == "" {
+		return nil
+	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
@@ -637,7 +686,7 @@ func (s *Session) Restore(data []byte) error {
 		if res, err := s.gen(t.Spec); err == nil {
 			t.Result = res
 			if b, err := res.Song.Bytes(); err == nil {
-				_ = os.WriteFile(t.File, b, 0o644)
+				_ = s.writeFile(t.File, b)
 			}
 		}
 	}

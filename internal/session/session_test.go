@@ -201,13 +201,61 @@ func TestSongByLinkAndByName(t *testing.T) {
 	}
 
 	// Ordinary requests never reach the internet.
-	for _, msg := range []string{"grab a blast beat at 200", "make the chorus like Roswell 47 by Hypocrisy", "1:00 to 1:20"} {
+	for _, msg := range []string{"grab a blast beat at 200", "a groove like a blast beat by a death metal band"} {
 		if _, err := s.Say(ctx, msg); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(got) != 2 {
 		t.Fatalf("unexpected fetches %v", got)
+	}
+}
+
+// The owner's real conversation (2026-12-19): a song named by title and
+// artist, "the intro", and times pointing back at an earlier link.
+func TestSongConversation(t *testing.T) {
+	var got []string
+	s, _ := New(t.TempDir(), nil)
+	s.Fetch = func(ctx context.Context, source string, start, end float64) (*audio.Clip, string, error) {
+		got = append(got, fmt.Sprintf("%s|%.0f|%.0f", source, start, end))
+		return fakeDrumClip(t, "rock", 120, end-start), "Some Song", nil
+	}
+	ctx := context.Background()
+	first, _ := s.Current()
+
+	// Naming the song and the intro is enough.
+	r, _ := s.Say(ctx, "Can you do something like the intro drumming to Square Hammer by Ghost")
+	if len(got) != 1 || got[0] != "Ghost - Square Hammer|0|30" {
+		t.Fatalf("fetches %v reply %q", got, r.Text)
+	}
+	// The borrowed feel becomes a new take straight away.
+	if r.Take == nil || r.Take.ID == first.ID || s.Spec.Sections[0].Style != s.Ref.Matches[0].StyleID {
+		t.Fatalf("reference not applied: take %v style %s", r.Take, s.Spec.Sections[0].Style)
+	}
+
+	// A link, then "the intro" answers "which part?".
+	r, _ = s.Say(ctx, "https://www.youtube.com/watch?v=abc&list=x This song, not whatever you're doing")
+	if len(r.Questions) != 1 {
+		t.Fatalf("expected a question: %q", r.Text)
+	}
+	s.Say(ctx, "The intro")
+	if len(got) != 2 || !strings.HasSuffix(got[1], "|0|30") || !strings.Contains(got[1], "watch?v=abc") {
+		t.Fatalf("fetches %v", got)
+	}
+	// Later, times for "that youtube link".
+	s.Say(ctx, "0:30-0:50 from that youtube link")
+	if len(got) != 3 || !strings.HasSuffix(got[2], "|30|50") {
+		t.Fatalf("fetches %v", got)
+	}
+	// Asking for a part it can't find keeps the song and asks for times.
+	s.Say(ctx, "pull in Ghost - Mary on a Cross")
+	r, _ = s.Say(ctx, "the chorus")
+	if len(got) != 3 || len(r.Questions) != 1 {
+		t.Fatalf("fetches %v reply %q", got, r.Text)
+	}
+	s.Say(ctx, "1:00 to 1:20")
+	if len(got) != 4 || got[3] != "Ghost - Mary on a Cross|60|80" {
+		t.Fatalf("fetches %v", got)
 	}
 }
 

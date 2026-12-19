@@ -47,6 +47,19 @@ DrumBrain itself never charges anything, and with a local model nothing leaves y
 
 Your browser opens the app (it only listens on `127.0.0.1`). Takes are saved as MIDI files in `~/DrumBrain/sessions/<date-time>/`.
 
+## Web version (try it without installing)
+
+`make web` builds a static web page in `docs/` that any plain web host (for example GitHub Pages, serving the `docs/` folder) can serve. The same Go engine runs inside the browser tab as WebAssembly (`drumbrain.wasm`, about 14 MB, about 4 MB compressed), so there is no server and nothing you do leaves the browser.
+
+What's different from the desktop app:
+
+- **Basic mode only**: no AI model, so chat understands common phrases ("blast beat at 200", "half time", "fills every 4 bars") and every button works.
+- **No song links**: links and "pull in <song>" need yt-dlp, which only the desktop app can run. Loading an audio file of the song (🎧 Reference song) works.
+- **Nothing is saved automatically**: takes live in the tab until you close it. Use Export MIDI, or ☰ → Save session… to download your work (Open session… loads it back).
+- Loading a long recording can freeze the page for a moment while it is analysed.
+
+To try it locally: `make web`, then `cd docs && python3 -m http.server 8811` and open http://127.0.0.1:8811/ (opening `index.html` as a file doesn't work, because browsers won't load WebAssembly from `file://`).
+
 ## Using it
 
 1. **Load a riff** (🎸). WAV, MP3, FLAC and OGG all work in the app, and MIDI riffs (from Guitar Pro or a DAW) work too. A dry/DI signal works best. Start playing on beat 1.
@@ -148,6 +161,7 @@ Real sampled drums for playback · drum maps for specific plugins · smarter dow
 ```sh
 make test    # go vet + all tests (synthetic riffs with tempo drift, reference mixes, MIDI round trips, AI protocol with a mock server)
 make build
+make web     # static web version in docs/ (commit docs/ after GUI changes so the site stays current)
 ```
 
 MIT licensed.

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DrumBrain</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◉</span> DrumBrain</div>
+  <div class="actions">
+    <button id="btnRiff" title="Load a guitar or bass recording (WAV, MP3, FLAC, OGG) or a MIDI riff">🎸 Load riff</button>
+    <button id="btnRef" title="Borrow the feel of a section of a song">🎧 Reference song</button>
+    <button id="btnExport" class="primary" title="Download the current take as a MIDI file">⤓ Export MIDI</button>
+    <div class="menu">
+      <button id="btnMenu">☰</button>
+      <div class="menu-list" id="menuList">
+        <button id="btnNewSession">New session</button>
+        <button id="btnSaveSession">Save session…</button>
+        <button id="btnOpenSession">Open session…</button>
+        <button id="btnClearRiff">Remove riff</button>
+        <button id="btnHelp">Help</button>
+      </div>
+    </div>
+    <span id="modelPill" class="pill">…</span>
+  </div>
+  <input type="file" id="fileRiff" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.mid,.midi" hidden>
+  <input type="file" id="fileSession" accept=".json" hidden>
+</header>
+
+<div id="webNote" class="web-note" hidden>Web preview: basic mode (no AI model), and song links need the desktop app.
+  <a href="https://github.com/Noodle-face/DrumBrain/releases" target="_blank" rel="noopener">Get the desktop app</a></div>
+
+<main>
+  <section class="chat">
+    <div class="chat-head">
+      <button id="btnChatLess" class="icon" title="Make the chat narrower">◂</button>
+      <span class="chat-title">Chat</span>
+      <button id="btnClearChat" title="Clear the conversation. Your takes, riff and settings stay.">🗑 Clear chat</button>
+      <button id="btnChatMore" class="icon" title="Make the chat wider">▸</button>
+    </div>
+    <div id="messages" class="messages"></div>
+    <div id="chips" class="chips"></div>
+    <form id="chatForm" class="chat-input">
+      <textarea id="chatText" rows="3" placeholder="Describe what you want, e.g. &quot;heavier, with double bass in the second half&quot;"></textarea>
+      <button type="submit" id="btnSend" class="primary">Send</button>
+    </form>
+  </section>
+
+  <section class="work">
+    <div class="transport">
+      <button id="btnPlay" class="play" title="Play / stop (space bar)">▶</button>
+      <label class="toggle"><input type="checkbox" id="chkLoop" checked> Loop</label>
+      <label class="toggle" id="lblWithRiff"><input type="checkbox" id="chkRiff" checked> Play with my riff</label>
+      <label class="vol">Drums <input type="range" id="volDrums" min="0" max="1" step="0.01" value="0.9"></label>
+      <label class="vol" id="lblRiffVol">Riff <input type="range" id="volRiff" min="0" max="1" step="0.01" value="0.7"></label>
+      <span id="position" class="readout">0:00.0</span>
+    </div>
+
+    <div class="quick">
+      <label>Tempo <input type="number" id="qTempo" min="30" max="400" step="1"></label>
+      <label>Time <select id="qMeter">
+        <option>4/4</option><option>3/4</option><option>2/4</option><option>5/4</option><option>6/4</option><option>7/4</option>
+        <option>6/8</option><option>7/8</option><option>9/8</option><option>12/8</option><option>5/8</option><option>11/8</option><option>13/8</option>
+      </select></label>
+      <label class="wide">Groove <select id="qStyle"></select></label>
+      <label>Bars <input type="number" id="qBars" min="1" max="256" step="1"></label>
+      <label title="How loose and human the timing is">Feel <input type="range" id="qHuman" min="0" max="20" step="1"></label>
+      <label class="toggle" title="Drums speed up and slow down with your recording"><input type="checkbox" id="qFollow"> Follow my timing</label>
+      <button id="btnVariation" title="Same settings, different details">🎲 Variation</button>
+      <button id="btnUndo" title="Go back to the previous take">↶ Undo</button>
+    </div>
+
+    <div class="grid-tools">
+      <span class="hint">Click a square to add or remove a hit · Shift-click: loud · Right-click: soft · Click a bar number to play from there</span>
+      <span id="riffShift" class="riff-shift" hidden title="If the drums sound shifted against your riff (for example your riff starts with a pickup note before beat 1), move beat 1.">Beat 1 of my riff:
+        <button id="btnShiftEarlier">◀ earlier</button><button id="btnShiftLater">later ▶</button></span>
+      <select id="addVoice" title="Add a row for a drum this groove doesn't use yet"></select>
+      <button id="btnClearEdits" hidden title="Remove all the hits you clicked in or out">✕ Clear my edits</button>
+    </div>
+    <div class="grid-wrap" id="gridWrap">
+      <canvas id="grid"></canvas>
+    </div>
+
+    <div class="lower">
+      <div class="panel explain">
+        <h3>About this take</h3>
+        <div id="explain"></div>
+      </div>
+      <div class="panel takes">
+        <h3>Takes</h3>
+        <ol id="takes" reversed></ol>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="riffPartDialog">
+  <form method="dialog" class="ref">
+    <h2>What is this riff for?</h2>
+    <p class="hint">Load it for the whole song (DrumBrain starts over from this riff), or for one part, like a chorus riff next to your verse riff. A part's kick can follow its own riff.</p>
+    <div id="riffPartButtons" class="part-buttons"></div>
+    <div class="row">
+      <label>New part <input id="riffNewPart" placeholder="e.g. chorus" size="14"></label>
+      <button type="button" id="riffNewPartGo">Use for a new part</button>
+    </div>
+    <div class="row end"><button value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="refDialog">
+  <form method="dialog" class="ref">
+    <h2>Borrow a feel from a song</h2>
+    <p class="hint">Pick a song file and the part you like. DrumBrain measures how the drums feel there (tempo, where the kick and snare land, how busy it is) and starts from the closest groove in its own library. It never copies the actual drum part.</p>
+    <label class="file">Song file <input type="file" id="refFile" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a"></label>
+    <label class="link desktop-only">…or a link / song name <input id="refLink" type="text" placeholder="https://youtube.com/…  or  Artist - Song title" size="40"></label>
+    <p class="hint desktop-only">For links and song names, DrumBrain downloads only the part you pick (using the free program yt-dlp), measures it, and deletes it.</p>
+    <canvas id="refWave" height="70"></canvas>
+    <div class="row">
+      <label>From <input id="refStart" value="0:30" size="6"></label>
+      <label>To <input id="refEnd" value="0:45" size="6"></label>
+      <button type="button" id="refPlay">▶ Hear it</button>
+    </div>
+    <p id="refStatus" class="hint"></p>
+    <div class="row end">
+      <button value="cancel">Cancel</button>
+      <button type="button" id="refGo" class="primary" disabled>Analyze this part</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="helpDialog">
+  <form method="dialog" class="help">
+    <h2>How DrumBrain works</h2>
+    <ol>
+      <li><b>Load a riff</b> (optional): record your guitar or bass, ideally dry/DI, and load it. DrumBrain finds the tempo (even if you drift a bit), hears where your notes land, and suggests grooves that fit.</li>
+      <li><b>Talk to it</b> in plain words: "heavier", "half time", "blast beat at 180", "crash on 1 and 3", "fills every 4 bars", "add a chorus with double bass". Tap the suggestion buttons for quick ideas.</li>
+      <li><b>Listen</b> with ▶. Turn on <i>Play with my riff</i> to hear both together.</li>
+      <li><b>Rate takes</b> 👍/👎 so it learns what you like, and go back to any earlier take.</li>
+      <li><b>Export MIDI</b> and drag it into EZdrummer, Superior Drummer, Addictive Drums, Steven Slate Drums or any DAW drum track. Notes use the General MIDI drum map on channel 10.</li>
+    </ol>
+    <p>Free-form chat uses a free local AI model through <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>. Without it, DrumBrain still understands common phrases and every button works.</p>
+    <p class="hint">Takes are saved in: <code id="helpDir"></code></p>
+    <div class="row end"><button value="ok" class="primary">Got it</button></div>
+  </form>
+</dialog>
+
+<div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">Working…</span></div>
+
+<script src="wasm_exec.js"></script>
+<script src="web.js"></script>
+<script src="synth.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

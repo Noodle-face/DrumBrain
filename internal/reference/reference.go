@@ -152,10 +152,10 @@ func AnalyzeSection(c *audio.Clip, offset, tempoHint float64) (*Result, error) {
 
 func pick(ps []*audio.DrumProfile) *Result {
 	var best *Result
-	for i, p := range ps {
+	for _, p := range ps {
 		r := FromProfile(p)
-		// The first profile is the tempo as tracked; others need a clear win.
-		if i > 0 {
+		// The beat as tracked comes first; other countings need a clear win.
+		if p.AltGrid {
 			r.Matches[0].Score *= 0.93
 		}
 		if best == nil || r.Matches[0].Score > best.Matches[0].Score {
@@ -226,6 +226,17 @@ func FromProfile(p *audio.DrumProfile) *Result {
 				score *= 0.75
 			}
 		}
+		// Cosine similarity flatters flat templates: any busy-ish kick looks
+		// "like" nonstop double bass. Compare how busy the kick is, too.
+		if !t.triplet && DensK > 0 {
+			dens := 0
+			for _, v := range t.k {
+				if v > 0.5 {
+					dens++
+				}
+			}
+			score *= math.Exp(-DensK * math.Abs(float64(dens)/16-r.Busy))
+		}
 		// Tempo plausibility for this way of counting the beat.
 		tempo := p.Tempo
 		dist := 0.0
@@ -282,6 +293,10 @@ func FromProfile(p *audio.DrumProfile) *Result {
 	}
 	r.Description = fmt.Sprintf("From %s to %s the drums feel like %s, with %s. I'll start from my %s groove at that tempo (borrowing the feel, not the part).%s",
 		clock(p.Start), clock(p.End), article(best.Name), strings.Join(parts, ", "), best.Name, alt)
+	if best.Score < 0.75 {
+		// Intros, quiet parts and busy mixes: say the guess is shaky.
+		r.Description += " I'm not very sure about this one: the drums in that part are hard to pick out (intros often have few or no drums). A part where the whole band plays, like a chorus, usually works better."
+	}
 	return r
 }
 
@@ -320,3 +335,5 @@ func ParseClock(s string) (float64, error) {
 	}
 	return total, nil
 }
+
+var DensK = 0.3

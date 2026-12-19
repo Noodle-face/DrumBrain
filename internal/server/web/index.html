@@ -29,6 +29,9 @@
   <input type="file" id="fileSession" accept=".json" hidden>
 </header>
 
+<div id="webNote" class="web-note" hidden>Web preview: basic mode (no AI model), and song links need the desktop app.
+  <a href="https://github.com/Noodle-face/DrumBrain/releases" target="_blank" rel="noopener">Get the desktop app</a></div>
+
 <main>
   <section class="chat">
     <div class="chat-head">
@@ -111,8 +114,8 @@
     <h2>Borrow a feel from a song</h2>
     <p class="hint">Pick a song file and the part you like. DrumBrain measures how the drums feel there (tempo, where the kick and snare land, how busy it is) and starts from the closest groove in its own library. It never copies the actual drum part.</p>
     <label class="file">Song file <input type="file" id="refFile" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a"></label>
-    <label class="link">…or a link / song name <input id="refLink" type="text" placeholder="https://youtube.com/…  or  Artist - Song title" size="40"></label>
-    <p class="hint">For links and song names, DrumBrain downloads only the part you pick (using the free program yt-dlp), measures it, and deletes it.</p>
+    <label class="link desktop-only">…or a link / song name <input id="refLink" type="text" placeholder="https://youtube.com/…  or  Artist - Song title" size="40"></label>
+    <p class="hint desktop-only">For links and song names, DrumBrain downloads only the part you pick (using the free program yt-dlp), measures it, and deletes it.</p>
     <canvas id="refWave" height="70"></canvas>
     <div class="row">
       <label>From <input id="refStart" value="0:30" size="6"></label>

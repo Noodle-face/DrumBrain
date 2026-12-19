@@ -242,3 +242,63 @@ func meanStd(x []float64) (float64, float64) {
 	}
 	return m, math.Sqrt(s / float64(len(x)))
 }
+
+// percussive keeps the drum-like part of a spectrogram: short, broadband
+// hits. Sustained sounds (bass, guitars, organ, vocals) are steady across
+// time within a frequency, drums are steady across frequency within a moment,
+// so a median over time estimates the sustained part and a median over
+// frequency the hits; a soft mask keeps the share that belongs to the hits
+// (harmonic/percussive separation, Fitzgerald 2010). In a dense mix this is
+// what stops a bass line from reading as a kick drum.
+func (s *spectrogram) percussive(timeLen, freqLen int) *spectrogram {
+	n := len(s.frames)
+	if n == 0 {
+		return s
+	}
+	bins := len(s.frames[0])
+	mag := make([][]float32, n)
+	for i, row := range s.frames {
+		m := make([]float32, bins)
+		for b, v := range row {
+			m[b] = float32((math.Exp(float64(v)) - 1) / 100)
+		}
+		mag[i] = m
+	}
+	med := func(buf []float32) float32 {
+		sort.Slice(buf, func(i, j int) bool { return buf[i] < buf[j] })
+		return buf[len(buf)/2]
+	}
+	harm := make([][]float32, n)
+	for i := range harm {
+		harm[i] = make([]float32, bins)
+	}
+	ht, hf := timeLen/2, freqLen/2
+	buf := make([]float32, 0, max(timeLen, freqLen))
+	for b := 0; b < bins; b++ {
+		for i := 0; i < n; i++ {
+			buf = buf[:0]
+			for j := max(0, i-ht); j <= min(n-1, i+ht); j++ {
+				buf = append(buf, mag[j][b])
+			}
+			harm[i][b] = med(buf)
+		}
+	}
+	out := &spectrogram{frames: make([][]float32, n), rate: s.rate, hop: s.hop, size: s.size, frameSec: s.frameSec}
+	for i := 0; i < n; i++ {
+		row := make([]float32, bins)
+		for b := 0; b < bins; b++ {
+			buf = buf[:0]
+			for k := max(0, b-hf); k <= min(bins-1, b+hf); k++ {
+				buf = append(buf, mag[i][k])
+			}
+			p, h := float64(med(buf)), float64(harm[i][b])
+			mask := 0.0
+			if p+h > 0 {
+				mask = p * p / (p*p + h*h)
+			}
+			row[b] = float32(math.Log1p(100 * float64(mag[i][b]) * mask))
+		}
+		out.frames[i] = row
+	}
+	return out
+}

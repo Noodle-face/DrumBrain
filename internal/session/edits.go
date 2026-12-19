@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 
 	"github.com/Noodle-face/drumbrain/internal/audio"
@@ -126,7 +125,7 @@ func (s *Session) rewriteCurrentLocked() (*Take, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(cur.File, data, 0o644); err != nil {
+	if err := s.writeFile(cur.File, data); err != nil {
 		return nil, err
 	}
 	cur.Spec, cur.Result, cur.Summary = res.Spec.Clone(), res, summarize(res.Spec)

@@ -22,6 +22,9 @@ type DrumProfile struct {
 	Cymbal12   [12]float64
 	Triplet    float64 // 0..1, how much better a triplet grid explains the attacks
 	Loudness   float64 // 0..1 rough overall level
+	// AltGrid is set for the other ways of counting the beat (half, double,
+	// off-beat); the matcher wants a clear win before trusting those.
+	AltGrid bool
 }
 
 // AnalyzeDrums measures the drum feel between start and end seconds of a mix.
@@ -51,9 +54,13 @@ func AnalyzeDrums(c *Clip, start, end, tempoHint float64) ([]*DrumProfile, error
 		return nil, fmt.Errorf("that part of the song is silent")
 	}
 	rms = math.Sqrt(rms / float64(len(x)))
-	sp := stft(x, rate, 1024, 256)
+	// Measure the drums only: strip sustained instruments first.
+	full := stft(x, rate, 1024, 256)
+	// Snare and cymbals from the drum-like part only; the kick from the full
+	// sound (a kick's low thump rings long enough to count as "sustained").
+	sp := full.percussive(17, 9)
 	fs := sp.frameSec
-	kick := normalizeOnset(sp.bandFlux(30, 110), fs)
+	kick := normalizeOnset(full.bandFlux(30, 110), fs)
 	snLow := sp.bandFlux(170, 330)
 	snHigh := sp.bandFlux(1500, 4500)
 	sn := make([]float64, len(snLow))
@@ -107,10 +114,14 @@ func AnalyzeDrums(c *Clip, start, end, tempoHint float64) ([]*DrumProfile, error
 			}
 		}
 	}
-	for _, v := range variants {
-		p := profileFromBeats(env, v)
-		p.Start, p.End, p.Loudness = start, end, math.Min(1, rms*4)
-		out = append(out, p)
+	for vi, v := range variants {
+		// Kick and snare bleed into each other's bands; which way depends on
+		// the mix, so offer both readings and let the matcher pick.
+		for _, kickIntoSnare := range []bool{false, true} {
+			p := profileFromBeats(env, v, kickIntoSnare)
+			p.Start, p.End, p.Loudness, p.AltGrid = start, end, math.Min(1, rms*4), vi > 0
+			out = append(out, p)
+		}
 	}
 	return out, nil
 }
@@ -120,7 +131,7 @@ type envs struct {
 	fs                      float64
 }
 
-func profileFromBeats(env envs, bt []float64) *DrumProfile {
+func profileFromBeats(env envs, bt []float64, kickIntoSnare bool) *DrumProfile {
 	kick, snare, cym, onset, fs := env.kick, env.snare, env.cym, env.onset, env.fs
 	var ibis []float64
 	for i := 1; i < len(bt); i++ {
@@ -244,14 +255,29 @@ func profileFromBeats(env envs, bt []float64) *DrumProfile {
 		// errS is energy at triplet positions, errT at straight off-beats.
 		p.Triplet = errS / (errS + errT)
 	}
-	// Kick drums share low end with snares and toms; remove the part of the
-	// kick profile that just mirrors the snare.
-	for i := range p.Kick {
-		p.Kick[i] = math.Max(0, p.Kick[i]-0.45*p.Snare[i])
+	// A kick also sounds in the snare's bands (the beater click, the drum's
+	// body), so kicks on 1 and 3 under a 2-and-4 snare read as "snare on
+	// every beat". Snares put little energy below 110 Hz, so the bleed goes
+	// the other way: take the kick's share out of the snare, not the reverse
+	// (which erased real kicks and left the bass guitar).
+	if !kickIntoSnare {
+		// Snares and toms reach down into the kick band: remove the part of
+		// the kick that just mirrors the snare.
+		for i := range p.Kick {
+			p.Kick[i] = math.Max(0, p.Kick[i]-0.45*p.Snare[i])
+		}
+		p.Kick = unit16(p.Kick)
+		for i := range p.Kick12 {
+			p.Kick12[i] = math.Max(0, p.Kick12[i]-0.45*p.Snare12[i])
+		}
+		return p
 	}
-	p.Kick = unit16(p.Kick)
-	for i := range p.Kick12 {
-		p.Kick12[i] = math.Max(0, p.Kick12[i]-0.45*p.Snare12[i])
+	for i := range p.Snare {
+		p.Snare[i] = math.Max(0, p.Snare[i]-0.6*p.Kick[i])
+	}
+	p.Snare = unit16(p.Snare)
+	for i := range p.Snare12 {
+		p.Snare12[i] = math.Max(0, p.Snare12[i]-0.6*p.Kick12[i])
 	}
 	return p
 }

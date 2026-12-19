@@ -30,12 +30,45 @@ function parseClock(s) {
   if (parts.some(isNaN)) return NaN;
   return parts.reduce((a, v) => a * 60 + v, 0);
 }
+// The web version (docs/, built by make web) runs the Go engine inside the
+// page: requests go to window.drumbrainRequest instead of a server.
+const WEB = !!window.DrumBrainWeb;
+async function webRequest(path, opts = {}) {
+  await window.DrumBrainWeb.ready;
+  let body = opts.body;
+  if (typeof body === "string") body = new TextEncoder().encode(body);
+  else if (body instanceof ArrayBuffer) body = new Uint8Array(body);
+  else if (ArrayBuffer.isView(body)) body = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  const ct = (opts.headers && opts.headers["Content-Type"]) || "";
+  return window.drumbrainRequest(opts.method || "GET", path, ct, body || null);
+}
 async function api(path, opts = {}) {
+  if (WEB) {
+    const r = await webRequest(path, opts);
+    const txt = new TextDecoder().decode(r.body);
+    const data = (r.contentType || "").includes("json") ? JSON.parse(txt) : txt;
+    if (r.status >= 400) throw new Error(data.error || data || "error " + r.status);
+    return data;
+  }
   const res = await fetch(path, opts);
   const ct = res.headers.get("content-type") || "";
   const data = ct.includes("json") ? await res.json() : await res.text();
   if (!res.ok) throw new Error(data.error || data || res.statusText);
   return data;
+}
+// saveFrom downloads what path returns as a file called name.
+async function saveFrom(path, name) {
+  const a = document.createElement("a");
+  a.download = name;
+  let url = path;
+  if (WEB) {
+    const r = await webRequest(path);
+    if (r.status >= 400) { addMessage("assistant", "Couldn't download that: " + new TextDecoder().decode(r.body)); return; }
+    url = URL.createObjectURL(new Blob([r.body], { type: r.contentType || "application/octet-stream" }));
+  }
+  a.href = url;
+  document.body.appendChild(a); a.click(); a.remove();
+  if (url !== path) setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -122,7 +155,7 @@ function setState(s) {
   const pill = $("modelPill");
   if (s.model.ok) { pill.className = "pill ok"; pill.textContent = "AI: " + s.model.name; pill.title = s.model.note; }
   else { pill.className = "pill warn"; pill.textContent = "Basic mode (no AI model)"; pill.title = s.model.note; }
-  $("helpDir").textContent = s.dir;
+  $("helpDir").textContent = s.dir || "this browser tab only (use Export MIDI or Save session… to keep your work)";
   if (!stylesFilled) fillStyles(s.styles);
   const sec = s.spec.sections[0];
   $("qTempo").value = Math.round(s.spec.tempo);
@@ -195,10 +228,7 @@ async function rate(id, rating) {
 }
 
 function download(id) {
-  const a = document.createElement("a");
-  a.href = "/api/take/" + id + ".mid";
-  a.download = "drumbrain_take_" + String(id).padStart(3, "0") + ".mid";
-  document.body.appendChild(a); a.click(); a.remove();
+  saveFrom("/api/take/" + id + ".mid", "drumbrain_take_" + String(id).padStart(3, "0") + ".mid");
 }
 
 // ---------- grid ----------
@@ -837,7 +867,7 @@ $("btnMenu").onclick = e => { e.stopPropagation(); $("menuList").classList.toggl
 document.addEventListener("click", closeMenu);
 $("btnHelp").onclick = () => { closeMenu(); $("helpDialog").showModal(); };
 $("modelPill").onclick = () => $("helpDialog").showModal();
-$("btnSaveSession").onclick = () => { closeMenu(); const a = document.createElement("a"); a.href = "/api/session"; a.download = "drumbrain_session.json"; a.click(); };
+$("btnSaveSession").onclick = () => { closeMenu(); saveFrom("/api/session", "drumbrain_session.json"); };
 $("btnOpenSession").onclick = () => { closeMenu(); $("fileSession").click(); };
 $("fileSession").onchange = async ev => {
   const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
@@ -917,6 +947,10 @@ $("refGo").onclick = async () => {
 };
 
 // ---------- start ----------
+if (WEB) {
+  document.body.classList.add("web");
+  $("webNote").hidden = false;
+}
 (async function init() {
   try {
     const s = await api("/api/state");

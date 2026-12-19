@@ -115,3 +115,9 @@ code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
 .grid-tools .riff-shift { font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: 4px; }
 .grid-tools .riff-shift button { padding: 3px 8px; }
 .part-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+
+/* web version (make web): a note bar, and no song links */
+.web-note { height: 30px; box-sizing: border-box; padding: 6px 16px; font-size: .85rem; color: var(--muted); background: #15181a; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.web-note a { color: var(--accent); margin-left: 8px; }
+@media (min-width: 901px) { body.web main { height: calc(100% - 85px); } }
+body.web .desktop-only { display: none; }
