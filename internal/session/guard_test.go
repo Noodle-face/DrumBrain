@@ -66,3 +66,18 @@ func TestMergeHint(t *testing.T) {
 		t.Fatalf("tempo %v %+v", next.Tempo, next.Sections)
 	}
 }
+
+// Fills and crash switches only change when the user talks about them.
+func TestGuardKeepsFillsAndCrashesUnlessAsked(t *testing.T) {
+	var got map[string]any
+	_ = json.Unmarshal(guardPatch("make it heavier", json.RawMessage(`{"all_sections":{"fill":{"end":true},"no_crashes":true,"intensity":0.9}}`), nil), &got)
+	all := got["all_sections"].(map[string]any)
+	if all["fill"] != nil || all["no_crashes"] != nil || all["intensity"] == nil {
+		t.Errorf("unasked fill/crash changes should go, intensity stay: %v", all)
+	}
+	_ = json.Unmarshal(guardPatch("add a tom fill and lose the crashes", json.RawMessage(`{"all_sections":{"fill":{"end":true},"no_crashes":true}}`), nil), &got)
+	all = got["all_sections"].(map[string]any)
+	if all["fill"] == nil || all["no_crashes"] != true {
+		t.Errorf("asked-for fill/crash changes lost: %v", all)
+	}
+}

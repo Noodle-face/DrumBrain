@@ -59,3 +59,39 @@ func TestTwoCrashes(t *testing.T) {
 		t.Errorf("two crashes: crash %d, crash2 %d", c1, c2)
 	}
 }
+
+// The Crashes switch off removes phrase crashes; fills are off by default.
+func TestNoCrashesAndFillsOffByDefault(t *testing.T) {
+	cymbalHits := func(sp spec.Spec) (crashes, toms int) {
+		res, err := Generate(sp, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range res.Hits {
+			switch h.Voice {
+			case kit.Crash, kit.Crash2, kit.China, kit.Splash:
+				crashes++
+			case kit.TomHi, kit.TomMid, kit.TomLow, kit.TomFloor:
+				toms++
+			}
+		}
+		return
+	}
+	sp := spec.Default()
+	sp.Sections[0].Bars = 8
+	if sp.Sections[0].Fill.End || sp.Sections[0].Fill.Every != 0 {
+		t.Fatalf("fills should be off by default: %+v", sp.Sections[0].Fill)
+	}
+	crashes, toms := cymbalHits(sp)
+	if crashes == 0 {
+		t.Error("crashes should be on by default")
+	}
+	if toms != 0 {
+		t.Errorf("no fill asked for, but %d tom hits", toms)
+	}
+	sp.Sections[0].NoCrashes = true
+	sp.Sections[0].Fill = spec.Fill{Every: 4, Type: "toms"} // the crash after a fill must go too
+	if crashes, toms = cymbalHits(sp); crashes != 0 || toms == 0 {
+		t.Errorf("no_crashes with fills: %d crashes, %d tom hits", crashes, toms)
+	}
+}

@@ -5,7 +5,9 @@ const $ = id => document.getElementById(id);
 let st = null;            // last state from the server
 let take = null;          // current take view
 let ctx = null;           // AudioContext (created on first user gesture)
-let sounds = null;        // drum buffers
+let sounds = null;        // synth drum buffers (always made; the fallback)
+let kit = null;           // sampled kit for this AudioContext (kit.js), once loaded
+let kitLoading = null;
 let riffBuffer = null;    // decoded riff audio for playback
 let riffPeaks = null;     // cached waveform peaks
 let refBuffer = null;     // decoded reference song
@@ -19,9 +21,16 @@ function audio() {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     sounds = DrumSynth.make(ctx);
   }
+  if (useKit() && !kit && !kitLoading) {
+    kitLoading = DrumKit.load(ctx).then(k => { kit = k; kitLoading = null; });
+  }
   if (ctx.state === "suspended") ctx.resume();
   return ctx;
 }
+// Playback sound: the sampled kit (default) or the simple synth. Saved per browser.
+function kitPref() { try { return localStorage.getItem("drumSound") || "kit"; } catch (_) { return "kit"; } }
+function useKit() { return $("selSound") ? $("selSound").value === "kit" : kitPref() === "kit"; }
+if (kitPref() === "kit") DrumKit.prefetch();
 function busy(text) { $("busyText").textContent = text || "Working…"; $("busy").hidden = false; }
 function done() { $("busy").hidden = true; }
 function fmtTime(s) { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ":" + (s - m * 60).toFixed(1).padStart(4, "0"); }
@@ -169,6 +178,9 @@ function setState(s) {
   $("qBars").title = s.spec.sections.length > 1 ? "Several parts: ask in the chat to change their lengths" : "";
   $("qHuman").value = s.spec.humanize.timing_ms;
   $("qFollow").checked = s.spec.tempo_map === "follow_riff";
+  const secs = s.spec.sections || [];
+  $("qFills").checked = secs.some(x => x.fill && (x.fill.every > 0 || x.fill.end));
+  $("qCrashes").checked = secs.some(x => !x.no_crashes);
   $("qFollow").disabled = !s.riff;
   const anyRiff = !!(s.riff || Object.keys(s.part_riffs || {}).length);
   $("lblWithRiff").style.display = anyRiff ? "" : "none";
@@ -321,7 +333,9 @@ function drawGrid() {
   }
   // hits
   take.hits.forEach(h => {
-    const p = gridPos(h.tick);
+    // Snap to the nearest step: humanizing can play a hit a hair early, which
+    // would otherwise draw a bar-1 crash as a sliver at the end of the bar before.
+    const p = gridPos(Math.round(h.tick / gridGeom.step) * gridGeom.step);
     const x = p.x, y = p.y0 + HEAD_H + rowOf[h.v] * ROW_H;
     g.globalAlpha = 0.3 + 0.7 * (h.vel / 127); g.fillStyle = COLORS[h.v] || "#ccc";
     const w = Math.max(3, cellW - 2), hgt = ROW_H - 6;
@@ -577,18 +591,35 @@ function loopSpan(useRiff) {
   return [secAt(first * take.bar_ticks, useRiff), secAt((take.beat_t.length - 1) * take.ppq, useRiff)];
 }
 
+const KIT_GAIN = 1.6;
+const HATS = new Set(["hihat", "pedal_hihat", "open_hihat"]);
+function soundFor(v, vel) {
+  // Real drums have sharp peaks and a quieter body, so the kit gets some makeup
+  // gain (the limiter catches the peaks) to sit level with the synth and riff.
+  if (kit && useKit()) { const k = kit.pick(v, vel); if (k) return { buf: k.buf, gain: k.gain * KIT_GAIN }; }
+  const b = sounds[v];
+  return b ? { buf: b, gain: Math.pow(vel / 127, 1.6) } : null;
+}
+
 function scheduleCycle(from, to, at, useRiff) {
   const ac = ctx, out = playing.sources;
   take.hits.forEach(h => {
     const time = useRiff ? h.rt : h.t;
     if (time === undefined || time < from - 0.001 || time >= to - 0.001) return;
-    const b = sounds[h.v]; if (!b) return;
-    const src = ac.createBufferSource(); src.buffer = b;
-    const gn = ac.createGain(); gn.gain.value = Math.pow(h.vel / 127, 1.6);
+    const s = soundFor(h.v, h.vel); if (!s) return;
+    const src = ac.createBufferSource(); src.buffer = s.buf;
+    const gn = ac.createGain(); gn.gain.value = s.gain;
     src.connect(gn); gn.connect(playing.drumGain);
     src._at = Math.max(ac.currentTime, at + time - from);
     src.start(src._at);
     out.push(src);
+    // A real hi-hat stops ringing when it closes: a closed or pedal hit (or
+    // another open hit) cuts off the open hat before it.
+    if (HATS.has(h.v)) {
+      const o = playing.openHat;
+      if (o && o.at < src._at) o.gain.gain.setTargetAtTime(0, src._at, 0.012);
+      playing.openHat = h.v === "open_hihat" ? { gain: gn, at: src._at } : null;
+    }
   });
   if (useRiff && from < riffBuffer.duration) {
     const src = ac.createBufferSource(); src.buffer = riffBuffer; src.connect(playing.riffGain);
@@ -692,16 +723,22 @@ function nextCycle(useRiff) {
   }, Math.max(0, wait));
 }
 
-function play() {
-  if (!take) return;
+async function play() {
+  if (!take || playing) return;
   const ac = audio();
+  // The first play waits (briefly) for the kit so it doesn't start on the synth.
+  if (kitLoading) { busy("Loading the drum kit…"); await kitLoading; done(); if (playing) return; }
   const useRiff = withRiff();
   const [ls, le] = loopSpan(useRiff);
   // Without Loop, a longer riff plays to its end; with Loop, the drum part sets the length.
   const len = useRiff && !$("chkLoop").checked ? Math.max(riffBuffer.duration, le) : le;
   let offset = startOffset >= len - 0.01 ? (ls > 0 && $("chkLoop").checked ? ls : 0) : startOffset;
   const t0 = ac.currentTime + 0.08;
-  const drumGain = ac.createGain(); drumGain.gain.value = +$("volDrums").value; drumGain.connect(ac.destination);
+  // A gentle limiter after the drums, so big crash-and-kick moments don't clip.
+  const limiter = ac.createDynamicsCompressor();
+  limiter.threshold.value = -6; limiter.knee.value = 6; limiter.ratio.value = 8;
+  limiter.attack.value = 0.002; limiter.release.value = 0.15; limiter.connect(ac.destination);
+  const drumGain = ac.createGain(); drumGain.gain.value = +$("volDrums").value; drumGain.connect(limiter);
   const riffGain = ac.createGain(); riffGain.gain.value = +$("volRiff").value; riffGain.connect(ac.destination);
   playing = { sources: [], cycles: [], t0, offset, len, drumGain, riffGain };
   scheduleCycle(offset, len, t0, useRiff);
@@ -721,6 +758,12 @@ function tick() { drawPlayhead(); if (playing) requestAnimationFrame(tick); }
 
 $("btnPlay").onclick = () => { if (playing) stop(); else play(); };
 $("volDrums").oninput = e => { if (playing) playing.drumGain.gain.value = +e.target.value; };
+$("selSound").value = kitPref() === "synth" ? "synth" : "kit";
+$("selSound").onchange = e => {
+  try { localStorage.setItem("drumSound", e.target.value); } catch (_) {}
+  if (e.target.value === "kit") { DrumKit.prefetch(); if (ctx) audio(); }
+  if (playing) { stop(); play(); }
+};
 $("volRiff").oninput = e => { if (playing) playing.riffGain.gain.value = +e.target.value; };
 $("chkRiff").onchange = () => { startOffset = 0; if (playing) { stop(); play(); } drawPlayhead(); };
 document.addEventListener("keydown", e => {
@@ -804,6 +847,8 @@ $("qStyle").onchange = e => {
 };
 $("qBars").onchange = e => tweakSoon("bars", { sections: [{ name: st.spec.sections[0].name, bars: +e.target.value }] });
 $("qHuman").onchange = e => { const v = +e.target.value; tweak({ humanize: { timing_ms: v, velocity: Math.round(v * 1.6) } }); };
+$("qFills").onchange = e => tweak({ all_sections: { fill: e.target.checked ? { end: true } : { every: 0, end: false } } });
+$("qCrashes").onchange = e => tweak({ all_sections: { no_crashes: !e.target.checked } });
 $("qFollow").onchange = e => tweak({ tempo_map: e.target.checked ? "follow_riff" : "steady" });
 $("btnVariation").onclick = () => applyChanges({ seed: (st.spec.seed || 1) + 1 }, "Another variation");
 $("btnUndo").onclick = async () => { busy(); try { await handleReply(await post("/api/undo", {})); } catch (e) { addMessage("assistant", e.message); } finally { done(); } };

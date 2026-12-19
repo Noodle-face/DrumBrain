@@ -171,14 +171,20 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		said = append(said, "double-time feel")
 	}
 	switch {
-	case containsAny(t, "no fill", "without fill", "remove fill", "no more fill"):
+	case containsAny(t, "no fill", "without fill", "remove fill", "remove the fill", "no more fill", "fills off", "fill off",
+		"turn off fill", "turn off the fill", "turn the fills off", "turn the fill off", "stop the fill", "lose the fill",
+		"get rid of the fill", "get rid of fill", "kill the fill", "drop the fill"):
 		sec["fill"] = map[string]any{"every": 0, "end": false}
 		said = append(said, "no fills")
 	case reFillN.MatchString(t):
 		n, _ := strconv.Atoi(reFillN.FindStringSubmatch(t)[1])
 		sec["fill"] = map[string]any{"every": n}
 		said = append(said, fmt.Sprintf("a fill every %d bars", n))
-	case containsAny(t, "add fill", "more fill", "with fill", "fills"):
+	case containsAny(t, "fill at the end", "add a fill", "with a fill", "end with a fill", "ending fill", "fill to end", "fill to finish"):
+		sec["fill"] = map[string]any{"end": true}
+		said = append(said, "a fill at the end")
+	case containsAny(t, "add fill", "add some fill", "more fill", "with fill", "fills on", "fill on",
+		"turn on fill", "turn on the fill", "turn the fills on", "bring back the fill", "fills"):
 		sec["fill"] = map[string]any{"every": 4, "end": true}
 		said = append(said, "fills every 4 bars")
 	}
@@ -215,7 +221,22 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		patch["two_crashes"] = false
 		said = append(said, "one crash cymbal")
 	}
+	// Crashes off altogether, or back on.
+	crashesOff := containsAny(t, "no crash", "without crash", "remove crash", "remove the crash", "no more crash", "crashes off", "crash off",
+		"turn off crash", "turn off the crash", "turn the crashes off", "turn the crash off", "lose the crash", "get rid of the crash",
+		"get rid of crash", "kill the crash", "drop the crash", "stop the crash")
+	if crashesOff {
+		sec["no_crashes"] = true
+		said = append(said, "no crashes")
+	} else if containsAny(t, "crash") && !containsAny(t, "crash cymbal", "single crash", "one crash", "fewer crash", "less crash", "too many crash", "crash 2", "second crash") {
+		// Any other crash request ("crash every 2 bars", "crashes on", "add crashes") turns them back on.
+		sec["no_crashes"] = false
+		if containsAny(t, "crashes on", "crash on", "turn on crash", "turn on the crash", "turn the crashes on", "crashes back", "crash back", "add crash", "bring back the crash", "with crash") && !containsAny(t, "crash only") && !reCrashEvery.MatchString(t) && !reCrashOn.MatchString(t) {
+			said = append(said, "crashes back on")
+		}
+	}
 	switch m := reCrashEvery.FindStringSubmatch(t); {
+	case crashesOff:
 	case m != nil:
 		n, _ := strconv.Atoi(m[1])
 		if m[1] == "" {
@@ -227,7 +248,7 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		} else {
 			said = append(said, fmt.Sprintf("a crash every %d bars", n))
 		}
-	case !containsAny(t, "crash cymbal", "single crash") && containsAny(t, "only one crash", "one crash", "crash only at the start", "no more crashes", "fewer crash", "less crash", "too many crash"):
+	case !containsAny(t, "crash cymbal", "single crash") && containsAny(t, "only one crash", "one crash", "crash only at the start", "fewer crash", "less crash", "too many crash"):
 		if containsAny(t, "fewer", "less", "too many") {
 			sec["crash_every"] = 8
 			said = append(said, "fewer crashes (every 8 bars)")
@@ -239,7 +260,7 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		sec["crash_every"] = 2
 		said = append(said, "more crashes (every 2 bars)")
 	}
-	if m := reCrashOn.FindStringSubmatch(t); m != nil {
+	if m := reCrashOn.FindStringSubmatch(t); m != nil && !crashesOff {
 		var beats []float64
 		for _, f := range regexp.MustCompile(`\d+`).FindAllString(m[1], -1) {
 			if v, _ := strconv.Atoi(f); v >= 1 && v <= 16 {
@@ -249,6 +270,7 @@ func (s *Session) fallbackParse(text string) (patch map[string]any, reply string
 		if len(beats) > 0 {
 			sec["crash_on"] = beats
 			sec["crash_every"] = 1
+			sec["no_crashes"] = false
 			said = append(said, fmt.Sprintf("crashes on beats %v", beats))
 		}
 	}

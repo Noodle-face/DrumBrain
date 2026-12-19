@@ -31,7 +31,8 @@ web:
 	mkdir -p docs
 	GOOS=js GOARCH=wasm go build -trimpath -ldflags "$(LDFLAGS)" -o docs/drumbrain.wasm ./cmd/drumbrain-web
 	cp "$(WASM_EXEC)" docs/wasm_exec.js
-	cp cmd/drumbrain-web/web.js internal/server/web/app.css internal/server/web/app.js internal/server/web/synth.js docs/
+	cp cmd/drumbrain-web/web.js internal/server/web/app.css internal/server/web/app.js internal/server/web/synth.js internal/server/web/kit.js docs/
+	rm -rf docs/kit && cp -r internal/server/web/kit docs/kit
 	awk '/<script src="synth.js">/ { print "<script src=\"wasm_exec.js\"></script>"; print "<script src=\"web.js\"></script>" } { print }' internal/server/web/index.html > docs/index.html
 	touch docs/.nojekyll
 	@ls -l docs/drumbrain.wasm

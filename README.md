@@ -49,7 +49,7 @@ Your browser opens the app (it only listens on `127.0.0.1`). Takes are saved as 
 
 ## Web version (try it without installing)
 
-`make web` builds a static web page in `docs/` that any plain web host (for example GitHub Pages, serving the `docs/` folder) can serve. The same Go engine runs inside the browser tab as WebAssembly (`drumbrain.wasm`, about 14 MB, about 4 MB compressed), so there is no server and nothing you do leaves the browser.
+`make web` builds a static web page in `docs/` that any plain web host (for example GitHub Pages, serving the `docs/` folder) can serve. The same Go engine runs inside the browser tab as WebAssembly (`drumbrain.wasm`, about 14 MB, about 4 MB compressed, plus the 2.7 MB drum kit), so there is no server and nothing you do leaves the browser.
 
 What's different from the desktop app:
 
@@ -142,7 +142,7 @@ your words ──► local LLM ─► JSON settings patch ─► validate ──
 - `internal/llm`: an OpenAI-compatible client (Ollama by default)
 - `internal/session`: the conversation, suggestions, phrase parser, takes and ratings
 - `internal/reference`: matching a song section's feel to the library
-- `internal/server`: the local web GUI (embedded HTML/JS with a WebAudio drum synth)
+- `internal/server`: the local web GUI (embedded HTML/JS; playback uses a sampled drum kit, with a WebAudio synth as a fallback)
 - `cmd/drumbrain`: the command line
 
 ## Limitations
@@ -154,7 +154,7 @@ your words ──► local LLM ─► JSON settings patch ─► validate ──
 
 ## Roadmap ideas
 
-Real sampled drums for playback · drum maps for specific plugins · smarter downbeat detection · a native window wrapper.
+Drum maps for specific plugins · smarter downbeat detection · a native window wrapper.
 
 ## Development
 
@@ -165,3 +165,7 @@ make web     # static web version in docs/ (commit docs/ after GUI changes so th
 ```
 
 MIT licensed.
+
+## Drum sounds
+
+Playback in the app uses a small sampled kit made from **Big Rusty Drums** by Karoryfer Samples (CC0, public domain: https://github.com/sfzinstruments/karoryfer.big-rusty-drums). `scripts/build_kit.py` picks a few loudness layers and two takes of each drum, mixes the microphones to mono and writes `internal/server/web/kit/` (about 2.7 MB). Splash, cowbell, clap and tambourine aren't in that kit and play on the built-in synth. The **Sound** menu next to the play button switches to the simple synth. This only changes what you hear in DrumBrain: exported MIDI is the same, and EZdrummer or any other drum plugin uses its own kit.

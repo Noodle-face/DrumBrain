@@ -78,6 +78,7 @@ func answerSchema() any {
 			kv{"intensity", num},
 			kv{"crash_on", map[string]any{"type": "array", "items": num}},
 			kv{"crash_every", integer},
+			kv{"no_crashes", boolean},
 			kv{"ghosts", num},
 			kv{"fill", obj(ordered{{"every", integer}, {"end", boolean}, {"type", enum(spec.FillTypes)}, {"beats", integer}})},
 			kv{"patterns", obj(patterns)},

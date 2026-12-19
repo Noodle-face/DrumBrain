@@ -46,9 +46,9 @@ SETTINGS (the "changes" object; omit anything that stays the same):
   "snare": style | backbeat | halftime | every_beat | offbeats | 8ths | 16ths | blast_alternate | one_drop | none,
   "cymbal": style | hihat | open_hihat | ride | ride_bell | crash | china | cowbell | tambourine | none,
   "cymbal_rate": style | quarter | 8th | 16th | triplet | offbeat | half,
-  "crash_on": [beats], "crash_every": bars between crashes (default 4; 0 = first bar only),
+  "crash_on": [beats], "crash_every": bars between crashes (default 4; 0 = first bar only), "no_crashes": true turns crashes off completely (false turns them back on),
   "ghosts": 0..1 soft extra snare notes (-1 = style default),
-  "fill": {"every": N bars (0 = none), "end": true/false, "type": auto|toms|snare|triplet_toms|kick_snare|blast|crash_stop|linear|double_bass_toms, "beats": 1-4},
+  "fill": {"every": N bars (0 = none), "end": true/false (fills are off by default; only add them when the user asks), "type": auto|toms|snare|triplet_toms|kick_snare|blast|crash_stop|linear|double_bass_toms, "beats": 1-4},
   "patterns": {"kick": "x..x..x.", "snare": "....X..."} exact one-bar grids, evenly spread across the bar (X accent, x hit, o soft, g ghost, . rest). Voices: kick snare ghost sidestick clap hihat open_hihat pedal_hihat ride ride_bell crash crash2 china splash tom_hi tom_mid tom_low tom_floor cowbell tambourine. Use patterns only when the user describes an exact rhythm.
 - "all_sections": {...} applies to every part. "remove_sections": ["name"]. "section_order": ["intro","verse"].
 - New parts are added by giving a new name, e.g. {"sections":[{"name":"chorus","bars":8,"style":"double_bass"}]}.

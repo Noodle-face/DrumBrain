@@ -53,6 +53,7 @@
       <button id="btnPlay" class="play" title="Play / stop (space bar)">▶</button>
       <label class="toggle"><input type="checkbox" id="chkLoop" checked> Loop</label>
       <label class="toggle" id="lblWithRiff"><input type="checkbox" id="chkRiff" checked> Play with my riff</label>
+      <label class="toggle" title="What the preview sounds like. Exported MIDI is the same either way: your drum plugin (like EZdrummer) uses its own kit.">Sound <select id="selSound"><option value="kit">Drum kit</option><option value="synth">Simple synth</option></select></label>
       <label class="vol">Drums <input type="range" id="volDrums" min="0" max="1" step="0.01" value="0.9"></label>
       <label class="vol" id="lblRiffVol">Riff <input type="range" id="volRiff" min="0" max="1" step="0.01" value="0.7"></label>
       <span id="position" class="readout">0:00.0</span>
@@ -68,6 +69,8 @@
       <label>Bars <input type="number" id="qBars" min="1" max="256" step="1"></label>
       <label title="How loose and human the timing is">Feel <input type="range" id="qHuman" min="0" max="20" step="1"></label>
       <label class="toggle" title="Drums speed up and slow down with your recording"><input type="checkbox" id="qFollow"> Follow my timing</label>
+      <label class="toggle" title="A fill is a short drum run (often around the toms) at the end of the part, leading back to the start"><input type="checkbox" id="qFills"> Fills</label>
+      <label class="toggle" title="A loud crash cymbal on beat 1 at the start and every few bars, marking each phrase"><input type="checkbox" id="qCrashes"> Crashes</label>
       <button id="btnVariation" title="Same settings, different details">🎲 Variation</button>
       <button id="btnUndo" title="Go back to the previous take">↶ Undo</button>
     </div>
@@ -149,6 +152,7 @@
 <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">Working…</span></div>
 
 <script src="synth.js"></script>
+<script src="kit.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

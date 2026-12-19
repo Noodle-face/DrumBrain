@@ -5,7 +5,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +30,6 @@ import (
 	"github.com/Noodle-face/drumbrain/internal/session"
 	"github.com/Noodle-face/drumbrain/internal/spec"
 )
-
-//go:embed web
-var webFS embed.FS
 
 // Server wires the session to HTTP.
 type Server struct {

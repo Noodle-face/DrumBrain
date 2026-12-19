@@ -398,7 +398,7 @@ func (g *gen) section(si int, sec spec.Section, st *Style, firstBar int) {
 		}
 		crashBar := b == 0 || (sec.CrashEvery > 0 && b%sec.CrashEvery == 0)
 		prevFill := b > 0 && (sec.Fill.Every > 0 && b%sec.Fill.Every == 0)
-		if crashBar || prevFill {
+		if (crashBar || prevFill) && !sec.NoCrashes {
 			beats := sec.CrashOn
 			if len(beats) == 0 || (!crashBar && prevFill) {
 				beats = []float64{1}
@@ -890,6 +890,8 @@ func (g *gen) explainSection(si int, sec spec.Section, st *Style, firstBar int, 
 		parts = append(parts, "your exact pattern for "+strings.Join(ks, ", "))
 	}
 	switch {
+	case sec.NoCrashes:
+		parts = append(parts, "no crashes")
 	case sec.CrashEvery == 1:
 		parts = append(parts, "a crash every bar")
 	case sec.CrashEvery > 1 && sec.CrashEvery < sec.Bars:

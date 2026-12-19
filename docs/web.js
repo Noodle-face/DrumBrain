@@ -5,7 +5,7 @@
 (function () {
   const busy = document.getElementById("busy");
   const text = document.getElementById("busyText");
-  if (busy && text) { text.textContent = "Loading DrumBrain (about 4 MB the first time)…"; busy.hidden = false; }
+  if (busy && text) { text.textContent = "Loading DrumBrain (about 6 MB the first time)…"; busy.hidden = false; }
   let ok, fail;
   const ready = new Promise((res, rej) => { ok = res; fail = rej; });
   window.drumbrainReady = () => { if (busy) busy.hidden = true; ok(); };

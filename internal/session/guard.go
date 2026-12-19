@@ -39,6 +39,11 @@ func guardPatch(text string, patch, hint json.RawMessage) json.RawMessage {
 	}
 	if !strings.Contains(strings.ToLower(text), "crash") {
 		delete(m, "two_crashes")
+		dropKey(m, "no_crashes")
+	}
+	// Fills are off by default and stay off until the user asks for them.
+	if !reFillWords.MatchString(text) {
+		dropKey(m, "fill")
 	}
 	// Exact grids only when the user typed one or asked for an exact pattern.
 	if !reGridWords.MatchString(text) {
@@ -76,6 +81,7 @@ func guardPatch(text string, patch, hint json.RawMessage) json.RawMessage {
 }
 
 var (
+	reFillWords  = regexp.MustCompile(`(?i)\b(fills?|roll|rolls|drum runs?|tom runs?|breakdown|transition)\b`)
 	reTempoWords = regexp.MustCompile(`(?i)\b(bpm|tempo|faster|slower|speed|quicker|double[- ]time|half[- ]speed|pace)\b`)
 	reNumber     = regexp.MustCompile(`\b(\d{2,3})\b(\s*bars?)?`)
 	reHumanize   = regexp.MustCompile(`(?i)(human|loose|tight|robot|sloppy|quantiz|natural|mechanical|stiff|feel slider|timing)`)

@@ -332,3 +332,35 @@ func TestNewSessionStartsFreshInANewFolder(t *testing.T) {
 		t.Fatalf("first take not written in the new folder: %v", err)
 	}
 }
+
+// Fills and crashes can be switched off and on in plain words.
+func TestFillsAndCrashesOnOff(t *testing.T) {
+	s, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	steps := []struct {
+		say            string
+		fills, crashes bool
+	}{
+		{"rock beat at 120", false, true},
+		{"add a fill", true, true},
+		{"no crashes please", true, false},
+		{"turn off the fills", false, false},
+		{"crashes on", false, true},
+		{"fill at the end", true, true},
+		{"get rid of the crash", true, false},
+		{"crash every 2 bars", true, true},
+	}
+	for _, st := range steps {
+		if _, err := s.Say(ctx, st.say); err != nil {
+			t.Fatal(err)
+		}
+		sec := s.Spec.Sections[0]
+		fills := sec.Fill.End || sec.Fill.Every > 0
+		if fills != st.fills || !sec.NoCrashes != st.crashes {
+			t.Errorf("%q: fills %v crashes %v, want %v %v", st.say, fills, !sec.NoCrashes, st.fills, st.crashes)
+		}
+	}
+}

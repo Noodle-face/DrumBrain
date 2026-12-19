@@ -1,0 +1,304 @@
+{
+ "source": "Big Rusty Drums by Karoryfer Samples (CC0)",
+ "rate": 44100,
+ "voices": {
+  "kick": [
+   {
+    "min_vel": 0,
+    "vel": 78,
+    "files": [
+     "kick_1_1.flac",
+     "kick_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 90,
+    "vel": 102,
+    "files": [
+     "kick_2_1.flac",
+     "kick_2_2.flac"
+    ]
+   },
+   {
+    "min_vel": 112,
+    "vel": 122,
+    "files": [
+     "kick_3_1.flac",
+     "kick_3_2.flac"
+    ]
+   }
+  ],
+  "snare": [
+   {
+    "min_vel": 0,
+    "vel": 40,
+    "files": [
+     "snare_1_1.flac",
+     "snare_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 60,
+    "vel": 78,
+    "files": [
+     "snare_2_1.flac",
+     "snare_2_2.flac"
+    ]
+   },
+   {
+    "min_vel": 90,
+    "vel": 102,
+    "files": [
+     "snare_3_1.flac",
+     "snare_3_2.flac"
+    ]
+   },
+   {
+    "min_vel": 112,
+    "vel": 122,
+    "files": [
+     "snare_4_1.flac",
+     "snare_4_2.flac"
+    ]
+   }
+  ],
+  "sidestick": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "sidestick_1_1.flac",
+     "sidestick_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "sidestick_2_1.flac",
+     "sidestick_2_2.flac"
+    ]
+   }
+  ],
+  "hihat": [
+   {
+    "min_vel": 0,
+    "vel": 78,
+    "files": [
+     "hihat_1_1.flac",
+     "hihat_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 90,
+    "vel": 102,
+    "files": [
+     "hihat_2_1.flac",
+     "hihat_2_2.flac"
+    ]
+   },
+   {
+    "min_vel": 112,
+    "vel": 122,
+    "files": [
+     "hihat_3_1.flac",
+     "hihat_3_2.flac"
+    ]
+   }
+  ],
+  "pedal_hihat": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "pedal_hihat_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "pedal_hihat_2_1.flac"
+    ]
+   }
+  ],
+  "open_hihat": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "open_hihat_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "open_hihat_2_1.flac"
+    ]
+   }
+  ],
+  "ride": [
+   {
+    "min_vel": 0,
+    "vel": 78,
+    "files": [
+     "ride_1_1.flac",
+     "ride_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 90,
+    "vel": 102,
+    "files": [
+     "ride_2_1.flac",
+     "ride_2_2.flac"
+    ]
+   },
+   {
+    "min_vel": 112,
+    "vel": 122,
+    "files": [
+     "ride_3_1.flac",
+     "ride_3_2.flac"
+    ]
+   }
+  ],
+  "ride_bell": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "ride_bell_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "ride_bell_2_1.flac"
+    ]
+   }
+  ],
+  "crash": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "crash_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "crash_2_1.flac"
+    ]
+   }
+  ],
+  "crash2": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "crash2_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "crash2_2_1.flac"
+    ]
+   }
+  ],
+  "china": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "china_1_1.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "china_2_1.flac"
+    ]
+   }
+  ],
+  "tom_hi": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "tom_hi_1_1.flac",
+     "tom_hi_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "tom_hi_2_1.flac",
+     "tom_hi_2_2.flac"
+    ]
+   }
+  ],
+  "tom_mid": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "tom_mid_1_1.flac",
+     "tom_mid_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "tom_mid_2_1.flac",
+     "tom_mid_2_2.flac"
+    ]
+   }
+  ],
+  "tom_low": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "tom_low_1_1.flac",
+     "tom_low_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "tom_low_2_1.flac",
+     "tom_low_2_2.flac"
+    ]
+   }
+  ],
+  "tom_floor": [
+   {
+    "min_vel": 0,
+    "vel": 85,
+    "files": [
+     "tom_floor_1_1.flac",
+     "tom_floor_1_2.flac"
+    ]
+   },
+   {
+    "min_vel": 100,
+    "vel": 120,
+    "files": [
+     "tom_floor_2_1.flac",
+     "tom_floor_2_2.flac"
+    ]
+   }
+  ]
+ }
+}

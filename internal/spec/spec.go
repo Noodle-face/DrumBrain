@@ -39,6 +39,7 @@ type Section struct {
 	CymbalRate string            `json:"cymbal_rate"` // "style", quarter, 8th, 16th, triplet, offbeat
 	CrashOn    []float64         `json:"crash_on"`    // beats (1-based) that get a crash
 	CrashEvery int               `json:"crash_every"` // bars between those crashes; 0 = first bar only
+	NoCrashes  bool              `json:"no_crashes,omitempty"` // no phrase crashes at all (the "Crashes" switch off)
 	Ghosts     float64           `json:"ghosts"`      // 0..1 extra soft snare notes
 	Fill       Fill              `json:"fill"`
 	Patterns   map[string]string `json:"patterns,omitempty"` // exact per-voice grids, e.g. "kick": "x..x..x."
@@ -98,7 +99,9 @@ func DefaultSection(name, style string, bars int) Section {
 		Kick: "style", Snare: "style", Cymbal: "style", CymbalRate: "style",
 		// A crash on beat 1 every 4 bars marks the phrases the way drummers do.
 		CrashOn: []float64{1}, CrashEvery: 4, Ghosts: -1,
-		Fill: Fill{Every: 0, End: true, Type: "auto"},
+		// Fills are off until asked for (the owner's choice on 2026-12-19):
+		// a loop that ends in a fill every time gets tiring fast.
+		Fill: Fill{Every: 0, End: false, Type: "auto"},
 	}
 }
 

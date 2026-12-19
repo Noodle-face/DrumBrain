@@ -6,3 +6,4 @@
 !examples/*.mid
 .DS_Store
 /.claude/worktrees/
+/.kit-cache/
