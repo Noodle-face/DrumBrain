@@ -118,6 +118,7 @@ async function handleReply(r, keepPlaying) {
   const old = take;
   setState(r.state);
   showChips(rep.suggestions && rep.suggestions.length ? rep.suggestions : r.state.suggestions);
+  if (rep.listen) { await listenTo(rep.listen, keepPlaying); return; }
   if (!rep.take) return;
   if (playing) swapTake(old, "bar");
   else if (keepPlaying) play();
@@ -163,7 +164,7 @@ function setState(s) {
   take = s.current;
   const pill = $("modelPill");
   if (s.model.ok) { pill.className = "pill ok"; pill.textContent = "AI: " + s.model.name; pill.title = s.model.note; }
-  else { pill.className = "pill warn"; pill.textContent = "Basic mode (no AI model)"; pill.title = s.model.note; }
+  else { pill.className = "pill warn"; pill.textContent = s.desktop && s.model.name ? "Basic mode · set up the AI" : "Basic mode (no AI model)"; pill.title = s.model.note; }
   $("helpDir").textContent = s.dir || "this browser tab only (use Export MIDI or Save session… to keep your work)";
   if (!stylesFilled) fillStyles(s.styles);
   const sec = s.spec.sections[0];
@@ -209,7 +210,15 @@ function renderExplain() {
   if (!take) return;
   take.explain.forEach(e => { const p = document.createElement("p"); p.textContent = e; box.appendChild(p); });
   (take.warnings || []).forEach(w => { const p = document.createElement("p"); p.className = "warn"; p.textContent = "⚠ " + w; box.appendChild(p); });
-  if (st.riff && st.riff.notes) st.riff.notes.forEach(n => { const p = document.createElement("p"); p.textContent = "🎸 " + n; box.appendChild(p); });
+  if (st.riff && st.riff.notes) st.riff.notes.forEach(n => { const p = document.createElement("p"); p.className = "riffnote"; p.textContent = n; box.appendChild(p); });
+}
+
+// iconButton makes a small button showing one of the icons in index.html's sprite.
+function iconButton(name, title) {
+  const b = document.createElement("button");
+  b.title = title; b.setAttribute("aria-label", title);
+  b.innerHTML = `<svg class="i"><use href="#i-${name}"/></svg>`;
+  return b;
 }
 
 function renderTakes() {
@@ -219,13 +228,13 @@ function renderTakes() {
     const li = document.createElement("li");
     if (take && t.id === take.id) li.className = "current";
     li.innerHTML = `<span>#${t.id}</span><span class="sum" title="${t.summary.replace(/"/g, "&quot;")}">${t.summary}</span>`;
-    const up = document.createElement("button"); up.textContent = "👍"; up.title = "I like this one";
-    const dn = document.createElement("button"); dn.textContent = "👎"; dn.title = "Not this";
-    if (t.rating > 0) up.className = "on up"; if (t.rating < 0) dn.className = "on down";
+    const up = iconButton("up", "I like this one");
+    const dn = iconButton("down", "Not this");
+    if (t.rating > 0) up.classList.add("on", "up"); if (t.rating < 0) dn.classList.add("on", "down");
     up.onclick = () => rate(t.id, t.rating > 0 ? 0 : 1);
     dn.onclick = () => rate(t.id, t.rating < 0 ? 0 : -1);
-    const dl = document.createElement("button"); dl.textContent = "⤓"; dl.title = "Download MIDI"; dl.onclick = () => download(t.id);
-    const back = document.createElement("button"); back.textContent = "↺"; back.title = "Go back to this take";
+    const dl = iconButton("download", "Download MIDI"); dl.onclick = () => download(t.id);
+    const back = iconButton("revert", "Go back to this take");
     back.onclick = async () => { busy(); try { await handleReply(await post("/api/revert", { id: t.id })); } catch (e) { addMessage("assistant", e.message); } finally { done(); } };
     li.append(up, dn, dl, back);
     ol.appendChild(li);
@@ -246,11 +255,16 @@ function download(id) {
 // ---------- grid ----------
 const LABEL_W = 132, HEAD_H = 22, ROW_H = 20;
 const COLORS = {
-  kick: "#e8743b", snare: "#f2b24c", ghost: "#8a7440", sidestick: "#d9c27a", clap: "#f2b24c",
-  hihat: "#6aa7e8", open_hihat: "#8cc0f5", pedal_hihat: "#4f7fb3", ride: "#79c0c9", ride_bell: "#a6e1e8",
-  crash: "#c99cf0", crash2: "#b689e0", china: "#e07ab0", splash: "#d6a3e8",
-  tom_hi: "#7fcf8f", tom_mid: "#5fbf77", tom_low: "#4aa863", tom_floor: "#3a8f52", cowbell: "#d0d0d0", tambourine: "#c0c0a0",
+  kick: "#ff3046", snare: "#f2f4f7", ghost: "#8a909b", sidestick: "#c9ccd2", clap: "#ffc2cb",
+  hihat: "#36c5f0", open_hihat: "#86dcff", pedal_hihat: "#2a8fb8", ride: "#2fd5b5", ride_bell: "#8af0dc",
+  crash: "#ffb020", crash2: "#ff9020", china: "#ff6a3d", splash: "#ffd36b",
+  tom_hi: "#c792ff", tom_mid: "#a970ff", tom_low: "#8a55f0", tom_floor: "#6c3fd6", cowbell: "#d0d0d0", tambourine: "#c0c0a0",
 };
+// Canvas text uses the same faces as the page (the display font loads on first use).
+const FONT_LABEL = '600 13px "Barlow Condensed", system-ui, sans-serif';
+const FONT_SMALL = '600 12px "Barlow Condensed", system-ui, sans-serif';
+const FONT_SMALL_B = '700 12px "Barlow Condensed", system-ui, sans-serif';
+if (document.fonts) document.fonts.load(FONT_LABEL).then(() => { if (take) drawGrid(); }).catch(() => {});
 let gridGeom = null;
 
 function stepTicks() {
@@ -286,7 +300,7 @@ function drawGrid() {
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = "#1a1d20"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#121417"; g.fillRect(0, 0, W, H);
   gridGeom = { step, cellW, W, H, stepsPerBar, barsPerLine, colsPerLine, lines, lineH, riffH, voices };
   renderGridTools();
   const beatSteps = Math.round(take.ppq * 4 / take.den / step);
@@ -296,24 +310,25 @@ function drawGrid() {
     const y0 = L * (lineH + LINE_GAP);
     const firstBar = L * barsPerLine, nBars = Math.min(barsPerLine, take.bars - firstBar);
     const lineW = LABEL_W + nBars * stepsPerBar * cellW;
-    g.fillStyle = "#0c0e0f"; g.fillRect(0, y0, lineW + 1, lineH);
+    g.fillStyle = "#08090b"; g.fillRect(0, y0, lineW + 1, lineH);
     voices.forEach((v, i) => {
       const y = y0 + HEAD_H + i * ROW_H;
-      g.fillStyle = i % 2 ? "#121517" : "#0f1113"; g.fillRect(0, y, lineW, ROW_H);
-      g.fillStyle = "#9aa0a6"; g.font = "12px system-ui"; g.textBaseline = "middle";
-      g.fillText(take.voice_labels[v] || v, 8, y + ROW_H / 2);
+      g.fillStyle = i % 2 ? "#111317" : "#0c0e10"; g.fillRect(0, y, lineW, ROW_H);
+      g.fillStyle = COLORS[v] || "#888"; g.fillRect(0, y + 4, 2, ROW_H - 8);
+      g.fillStyle = "#a3a8b1"; g.font = FONT_LABEL; g.textBaseline = "middle";
+      g.fillText((take.voice_labels[v] || v).toUpperCase(), 10, y + ROW_H / 2 + 1);
     });
     // beat & bar lines, bar numbers
     for (let c = 0; c <= nBars * stepsPerBar; c++) {
       const x = LABEL_W + c * cellW;
       const isBar = c % stepsPerBar === 0, isBeat = c % beatSteps === 0;
       if (!isBeat && cellW < 9) continue;
-      g.strokeStyle = isBar ? "#4a5056" : isBeat ? "#2a2f34" : "#181b1e";
+      g.strokeStyle = isBar ? "#4b505a" : isBeat ? "#262a31" : "#16181c";
       g.beginPath(); g.moveTo(x + .5, y0 + (isBar ? 0 : HEAD_H)); g.lineTo(x + .5, y0 + lineH); g.stroke();
       const bar = firstBar + c / stepsPerBar;
       if (isBar && bar < firstBar + nBars) {
-        g.fillStyle = "#6b7177"; g.font = "11px system-ui"; g.textBaseline = "alphabetic";
-        g.fillText(String(bar + 1), x + 3, y0 + 14);
+        g.fillStyle = "#7d838d"; g.font = FONT_SMALL_B; g.textBaseline = "alphabetic";
+        g.fillText(String(bar + 1), x + 4, y0 + 15);
       }
     }
     // section names: where a part starts, and (dimmed) at the start of each line it continues on
@@ -321,14 +336,14 @@ function drawGrid() {
       const endBar = s.start_bar + s.bars;
       if (s.start_bar >= firstBar && s.start_bar < firstBar + nBars) {
         const x = LABEL_W + (s.start_bar - firstBar) * stepsPerBar * cellW;
-        g.fillStyle = "#e8743b"; g.font = "bold 11px system-ui"; g.textBaseline = "alphabetic";
-        g.fillText(s.name + " · " + s.style, x + 22, y0 + 14);
+        g.fillStyle = "#ff3d52"; g.font = FONT_SMALL_B; g.textBaseline = "alphabetic";
+        g.fillText((s.name + " · " + s.style).toUpperCase(), x + 22, y0 + 15);
       } else if (s.start_bar < firstBar && endBar > firstBar) {
-        g.fillStyle = "#8a5a3e"; g.font = "11px system-ui"; g.textBaseline = "alphabetic";
-        g.fillText(s.name + " (cont.)", LABEL_W + 22, y0 + 14);
+        g.fillStyle = "#7a2a35"; g.font = FONT_SMALL; g.textBaseline = "alphabetic";
+        g.fillText((s.name + " (cont.)").toUpperCase(), LABEL_W + 22, y0 + 15);
       }
     });
-    if (L === 0 && take.lead_in_bars) { g.fillStyle = "#6b7177"; g.fillText("count-in", LABEL_W + 22, y0 + 14); }
+    if (L === 0 && take.lead_in_bars) { g.fillStyle = "#7d838d"; g.font = FONT_SMALL; g.fillText("COUNT-IN", LABEL_W + 22, y0 + 15); }
     if (riffH) drawRiffLane(g, L, y0 + HEAD_H + voices.length * ROW_H, lineW);
   }
   // hits
@@ -339,7 +354,8 @@ function drawGrid() {
     const x = p.x, y = p.y0 + HEAD_H + rowOf[h.v] * ROW_H;
     g.globalAlpha = 0.3 + 0.7 * (h.vel / 127); g.fillStyle = COLORS[h.v] || "#ccc";
     const w = Math.max(3, cellW - 2), hgt = ROW_H - 6;
-    g.fillRect(x + 1, y + 3, w, hgt);
+    if (g.roundRect) { g.beginPath(); g.roundRect(x + 1, y + 3, w, hgt, 2); g.fill(); } else g.fillRect(x + 1, y + 3, w, hgt);
+    g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(x + 2, y + 3, Math.max(1, w - 2), 1);
     if (h.fill) { g.globalAlpha = 1; g.strokeStyle = "#fff"; g.strokeRect(x + 1.5, y + 3.5, w - 1, hgt - 1); }
     if (h.edit) { g.globalAlpha = 1; g.fillStyle = "#fff"; g.beginPath(); g.arc(x + 1 + w - 2.5, y + 5.5, 2, 0, 7); g.fill(); }
   });
@@ -357,23 +373,23 @@ function gridPos(tick) {
 
 function drawRiffLane(g, L, y, lineW) {
   const G = gridGeom, H = G.riffH;
-  g.fillStyle = "#0a0c0d"; g.fillRect(0, y, lineW, H);
+  g.fillStyle = "#07080a"; g.fillRect(0, y, lineW, H);
   g.strokeStyle = "#2a2f34"; g.beginPath(); g.moveTo(0, y + .5); g.lineTo(lineW, y + .5); g.stroke();
-  g.fillStyle = "#9aa0a6"; g.font = "12px system-ui"; g.textBaseline = "middle";
+  g.fillStyle = "#36c5f0"; g.font = FONT_LABEL; g.textBaseline = "middle";
   drawPartRiffs(g, L, y, lineW);
-  if (!st.riff) { g.fillStyle = "#9aa0a6"; g.fillText("🎸 part riffs", 8, y + H / 2); return; }
+  if (!st.riff) { g.fillStyle = "#36c5f0"; g.fillText("PART RIFFS", 10, y + H / 2); return; }
   if (L === 0) {
     const name = st.riff.source || "riff";
-    g.fillText("🎸 " + (name.length > 14 ? name.slice(0, 13) + "…" : name), 8, y + 13);
-    g.fillStyle = "#6b7177"; g.font = "11px system-ui";
-    g.fillText(Math.round(st.riff.tempo) + " BPM" + (riffBuffer ? "" : " (reload to hear)"), 8, y + 29);
+    g.fillText("RIFF  " + (name.length > 14 ? name.slice(0, 13) + "…" : name), 10, y + 13);
+    g.fillStyle = "#7d838d"; g.font = FONT_SMALL;
+    g.fillText(Math.round(st.riff.tempo) + " BPM" + (riffBuffer ? "" : " (reload to hear)"), 10, y + 29);
   } else {
-    g.fillText("🎸 riff", 8, y + H / 2);
+    g.fillText("RIFF", 10, y + H / 2);
   }
   const tick0 = L * G.colsPerLine * G.step, total = take.bars * take.bar_ticks;
   if (riffBuffer && take.beat_rt) {
     const d = riffBuffer.getChannelData(0), sr = riffBuffer.sampleRate;
-    g.fillStyle = "#3c4a58";
+    g.fillStyle = "#3d4656";
     for (let x = LABEL_W; x < lineW; x++) {
       const k0 = tick0 + (x - LABEL_W) / G.cellW * G.step, k1 = k0 + G.step / G.cellW;
       if (k0 >= total) break;
@@ -385,7 +401,7 @@ function drawRiffLane(g, L, y, lineW) {
     }
   }
   // detected attacks
-  g.fillStyle = "#e8743b";
+  g.fillStyle = "#ff3d52";
   const lead = take.lead_in_bars * take.bar_ticks, tick1 = tick0 + G.colsPerLine * G.step;
   st.riff.events.forEach(e => {
     const k = lead + e.beat * take.ppq;
@@ -458,8 +474,8 @@ function drawPlayhead() {
     g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1;
     g.strokeRect(c.x + .5, c.y + .5, G.cellW - 1, ROW_H - 1);
   }
-  g.strokeStyle = "#ffffff"; g.lineWidth = 1.5;
-  g.beginPath(); g.moveTo(p.x, p.y0); g.lineTo(p.x, p.y0 + G.lineH); g.stroke();
+  g.strokeStyle = "#ff3d52"; g.lineWidth = 2; g.shadowColor = "#ff3d52"; g.shadowBlur = 8;
+  g.beginPath(); g.moveTo(p.x, p.y0); g.lineTo(p.x, p.y0 + G.lineH); g.stroke(); g.shadowBlur = 0;
   // While playing, keep the current line in view.
   if (playing && p.line !== headLine) {
     const work = document.querySelector(".work"), wr = work.getBoundingClientRect();
@@ -743,7 +759,7 @@ async function play() {
   playing = { sources: [], cycles: [], t0, offset, len, drumGain, riffGain };
   scheduleCycle(offset, len, t0, useRiff);
   nextCycle(useRiff);
-  $("btnPlay").textContent = "■"; $("btnPlay").classList.add("playing");
+  $("btnPlay").classList.add("playing");
   requestAnimationFrame(tick);
 }
 function stop() {
@@ -752,7 +768,7 @@ function stop() {
   startOffset = currentPos();
   playing.sources.forEach(s => { try { s.stop(); } catch (_) {} });
   playing = null;
-  $("btnPlay").textContent = "▶"; $("btnPlay").classList.remove("playing");
+  $("btnPlay").classList.remove("playing");
 }
 function tick() { drawPlayhead(); if (playing) requestAnimationFrame(tick); }
 
@@ -788,6 +804,29 @@ async function toMono(buffer, rate) {
   const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start();
   const out = await off.startRendering();
   return out.getChannelData(0);
+}
+
+// A song pulled from a link or by name: DrumBrain downloaded the audio (no
+// ffmpeg needed), the browser decodes it and sends back just the chosen part.
+async function listenTo(L, keepPlaying) {
+  busy("Listening to the drums in that part…");
+  try {
+    const resp = await fetch("/api/fetched?id=" + encodeURIComponent(L.id));
+    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || resp.statusText);
+    const buf = await audio().decodeAudioData(await resp.arrayBuffer());
+    if (L.start > buf.duration - 3) throw new Error(`that song is only ${fmtTime(buf.duration)} long`);
+    const end = Math.min(L.end, buf.duration);
+    const mono = await sectionMono(buf, L.start, end, 22050);
+    const r = await api(`/api/reference?rate=22050&offset=${L.start}&fetched=${encodeURIComponent(L.id)}`, { method: "POST", body: mono.buffer });
+    await handleReply(r, keepPlaying);
+  } catch (err) {
+    addMessage("assistant", "I couldn't listen to that song: " + err.message + ". You can also open a song file with 🎧 Reference song.");
+  } finally { done(); }
+}
+async function sectionMono(buffer, start, end, rate) {
+  const off = new OfflineAudioContext(1, Math.ceil((end - start) * rate), rate);
+  const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start(0, start, end - start);
+  return (await off.startRendering()).getChannelData(0);
 }
 
 // ---------- riff loading ----------
@@ -941,10 +980,10 @@ function drawRefWave() {
   const W = cv.clientWidth || 560, H = 70, dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = "#0c0e0f"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#070809"; g.fillRect(0, 0, W, H);
   const d = refBuffer.getChannelData(0), per = Math.floor(d.length / W);
   const s = parseClock($("refStart").value), e = parseClock($("refEnd").value), dur = refBuffer.duration;
-  if (!isNaN(s) && !isNaN(e)) { g.fillStyle = "rgba(232,116,59,.25)"; g.fillRect(s / dur * W, 0, (e - s) / dur * W, H); }
+  if (!isNaN(s) && !isNaN(e)) { g.fillStyle = "rgba(229,36,59,.25)"; g.fillRect(s / dur * W, 0, (e - s) / dur * W, H); }
   g.fillStyle = "#6a7a8a";
   for (let x = 0; x < W; x++) { let m = 0; for (let i = x * per; i < (x + 1) * per; i += 8) m = Math.max(m, Math.abs(d[i] || 0)); g.fillRect(x, H / 2 - m * H / 2, 1, Math.max(1, m * H)); }
 }
@@ -1003,9 +1042,10 @@ if (WEB) {
     if (!s.history || !s.history.length) greet();
     setState(s);
     showChips(s.suggestions);
+    if (typeof DesktopApp !== "undefined") DesktopApp.start(s);
   } catch (e) { addMessage("assistant", "Couldn't reach DrumBrain: " + e.message); }
 })();
 
 function greet() {
-  addMessage("assistant", "Hi! I write drum parts for people who don't play drums.\n\n• Load a riff (🎸) and I'll find its tempo and suggest grooves that fit, or\n• just tell me what you want, like \"blast beat at 160 with double bass\" or \"a slow heavy half-time groove\".\n\nYou can also borrow the feel of a song you like (🎧). Press ▶ to hear the current take.");
+  addMessage("assistant", "Hi! I write drum parts for people who don't play drums.\n\n• Load a riff and I'll find its tempo and suggest grooves that fit, or\n• just tell me what you want, like \"blast beat at 160 with double bass\" or \"a slow heavy half-time groove\".\n\nYou can also borrow the feel of a song you like (Reference song). Press ▶ to hear the current take.");
 }

@@ -8,14 +8,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Noodle-face/drumbrain/internal/aisetup"
+	"github.com/Noodle-face/drumbrain/internal/appdir"
 	"github.com/Noodle-face/drumbrain/internal/audio"
+	"github.com/Noodle-face/drumbrain/internal/desktop"
 	"github.com/Noodle-face/drumbrain/internal/fetch"
 	"github.com/Noodle-face/drumbrain/internal/groove"
 	"github.com/Noodle-face/drumbrain/internal/llm"
@@ -26,6 +31,7 @@ import (
 	"github.com/Noodle-face/drumbrain/internal/server"
 	"github.com/Noodle-face/drumbrain/internal/session"
 	"github.com/Noodle-face/drumbrain/internal/spec"
+	"github.com/Noodle-face/drumbrain/internal/update"
 )
 
 var version = "0.1.0-dev"
@@ -38,7 +44,7 @@ Usage:
   drumbrain gen "PROMPT"             make one MIDI file and exit
   drumbrain analyze RIFF             show what DrumBrain hears in a riff (WAV, MIDI, or MP3/FLAC with ffmpeg)
   drumbrain reference SONG FROM TO   borrow the feel of part of a song, e.g. song.wav 1:32 1:50
-                                     (SONG can also be a link or "Artist - Title"; needs yt-dlp)
+                                     (SONG can also be a link or "Artist - Title"; needs yt-dlp and, here, ffmpeg)
   drumbrain styles                   list the built-in grooves
   drumbrain version
 
@@ -47,6 +53,9 @@ Common options (put them after the command):
   -llm-url URL    OpenAI-compatible endpoint (default http://localhost:11434/v1, env DRUMBRAIN_LLM_URL)
   -no-llm         skip the language model; use the built-in phrase parser
   -dir DIR        where takes are saved (default ~/DrumBrain/sessions/<date-time>)
+
+GUI options:
+  -port N  -no-browser  -no-update-check (or env DRUMBRAIN_NO_UPDATE_CHECK=1)
 
 Run "drumbrain COMMAND -h" for the options of a command.
 `
@@ -127,18 +136,67 @@ func runGUI(args []string) error {
 	c.register(fs)
 	port := fs.Int("port", 0, "port to listen on (0 = any free port)")
 	noBrowser := fs.Bool("no-browser", false, "don't open the browser automatically")
+	noUpdate := fs.Bool("no-update-check", false, "don't ask GitHub whether a newer DrumBrain is out")
 	_ = fs.Parse(args)
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	settings := appdir.Load()
+	// The model picked in the AI setup panel, unless a flag or env says otherwise.
+	if !set["model"] && os.Getenv("DRUMBRAIN_MODEL") == "" && settings.Model != "" {
+		c.model = settings.Model
+	}
+	// Right after an update, reopen the session that was open.
+	resume := ""
+	if !set["dir"] && settings.Resume != "" && time.Since(settings.ResumeAt) < 15*time.Minute {
+		if _, err := os.Stat(filepath.Join(settings.Resume, "session.json")); err == nil {
+			c.dir, resume = settings.Resume, settings.Resume
+		}
+	}
+	if settings.Resume != "" {
+		_ = appdir.Update(func(st *appdir.Settings) { st.Resume = "" })
+	}
 	s, err := c.session()
 	if err != nil {
 		return err
 	}
+	if resume != "" {
+		if b, err := os.ReadFile(filepath.Join(resume, "session.json")); err == nil {
+			if err := s.Restore(b); err != nil {
+				fmt.Println("Note: couldn't reopen your last session:", err)
+			}
+		}
+	}
+	s.BrowserDecode = true // song links work without ffmpeg: the browser decodes
 	ctx, cancel := signalContext()
 	defer cancel()
 	if ok, note := s.ModelStatus(ctx); !ok {
 		fmt.Println("Note:", note)
 	}
 	fmt.Println("Takes are saved in", s.Dir)
-	return server.New(s, c.model, version).Run(ctx, fmt.Sprintf("127.0.0.1:%d", *port), !*noBrowser)
+	srv := server.New(s, c.model, version)
+	app := &desktop.App{S: s, Version: version, CheckUpdates: !*noUpdate && os.Getenv("DRUMBRAIN_NO_UPDATE_CHECK") == ""}
+	if !c.noLLM {
+		app.Setup = aisetup.New(c.url)
+	}
+	app.AfterUpdate = func() {
+		// Reopen this session in the new version, on the same address so the
+		// open page reconnects.
+		_ = appdir.Update(func(st *appdir.Settings) { st.Resume, st.ResumeAt = s.Dir, time.Now() })
+		again := append([]string{"gui"}, args...)
+		if _, p, err := net.SplitHostPort(srv.Addr()); err == nil {
+			again = append(again, "-port", p, "-no-browser")
+		}
+		if err := update.Restart(again); err != nil {
+			fmt.Println("Updated. Please start DrumBrain again:", err)
+		}
+		os.Exit(0)
+	}
+	app.Register(srv)
+	if runtime.GOOS == "windows" {
+		fmt.Println("Keep this window open while you use DrumBrain. Close it to quit.")
+	}
+	open := !*noBrowser && os.Getenv("DRUMBRAIN_UPDATED") == ""
+	return srv.Run(ctx, fmt.Sprintf("127.0.0.1:%d", *port), open)
 }
 
 // loadRiffFile analyses a WAV/MP3/... or MIDI riff.

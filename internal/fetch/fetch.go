@@ -1,9 +1,14 @@
 // Package fetch pulls a short section of a song from the internet so it can
 // be used as a reference. It only runs when the user asks for it (a link or
 // "pull in <song>"), and it does the downloading through yt-dlp, a separate
-// free program the user installs. DrumBrain itself never talks to video
-// sites. The audio is written to a temporary folder, decoded, and deleted;
-// only the averaged "feel" from internal/reference is kept.
+// free program (public domain) that release packages bundle; DrumBrain keeps
+// its own copy up to date (see tools.go). DrumBrain itself never talks to
+// video sites. The audio is written to a temporary folder, decoded, and
+// deleted; only the averaged "feel" from internal/reference is kept.
+//
+// With ffmpeg installed, Section downloads just the chosen part as WAV. The
+// GUI doesn't need ffmpeg: Whole downloads the song's audio as it is and the
+// browser decodes it.
 package fetch
 
 import (
@@ -33,12 +38,21 @@ func installHint() string {
 	how := "`pip install yt-dlp` or your package manager (e.g. `sudo pacman -S yt-dlp`, `sudo apt install yt-dlp`)"
 	switch runtime.GOOS {
 	case "windows":
-		how = "`winget install yt-dlp` (it brings ffmpeg along)"
+		how = "`winget install yt-dlp`"
 	case "darwin":
-		how = "`brew install yt-dlp ffmpeg`"
+		how = "`brew install yt-dlp`"
 	}
-	return "to pull songs from a link or by name I need the free program yt-dlp (plus ffmpeg). Install it with " + how +
-		", then try again. Or open a song file you have with the 🎧 button"
+	return "to pull songs from a link or by name I need the free program yt-dlp, which comes with the DrumBrain download. " +
+		"It's missing here: reinstall DrumBrain or install it with " + how + ", then try again. Or open a song file you have with the 🎧 button"
+}
+
+// ErrNeedFFmpeg is returned by Section (the command line) without ffmpeg.
+var ErrNeedFFmpeg = errors.New("on the command line, pulling part of a song needs ffmpeg installed too; the GUI (just run drumbrain) doesn't need it")
+
+// HaveFFmpeg reports whether ffmpeg is installed.
+func HaveFFmpeg() bool {
+	_, err := exec.LookPath("ffmpeg")
+	return err == nil
 }
 
 var urlRE = regexp.MustCompile(`https?://[^\s<>"']+`)
@@ -81,12 +95,12 @@ func Section(ctx context.Context, source string, start, end float64) (*audio.Cli
 	if end-start > MaxSection {
 		return nil, "", fmt.Errorf("pick a part of the song no longer than %d minutes", MaxSection/60)
 	}
-	bin, err := exec.LookPath("yt-dlp")
-	if err != nil {
-		return nil, "", ErrNoYTDLP
+	if !HaveFFmpeg() {
+		return nil, "", ErrNeedFFmpeg
 	}
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return nil, "", ErrNoYTDLP
+	bin, err := YTDLP(ctx)
+	if err != nil {
+		return nil, "", err
 	}
 	dir, err := os.MkdirTemp("", "drumbrain-ref-")
 	if err != nil {
@@ -105,12 +119,84 @@ func Section(ctx context.Context, source string, start, end float64) (*audio.Cli
 		"--print", "after_move:title", "--no-simulate",
 		"--", Target(source),
 	}
+	out, err := runYTDLP(ctx, bin, args)
+	if err != nil {
+		return nil, "", err
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.wav"))
+	if len(files) == 0 {
+		if os.Getenv("DRUMBRAIN_DEBUG") != "" {
+			log.Printf("yt-dlp %q gave no audio: stdout %q", args, out)
+		}
+		return nil, "", errors.New("I couldn't find that song; try a direct link")
+	}
+	clip, err := audio.Load(files[0])
+	if err != nil {
+		return nil, "", err
+	}
+	return clip, lastLine(out), nil
+}
+
+// MaxWholeBytes caps Whole's download (a normal song's audio is 3-10 MB).
+const MaxWholeBytes = 80 << 20
+
+// Whole downloads a song's audio as it comes (no ffmpeg needed: usually
+// Opus/WebM or AAC/M4A, which the browser decodes) and returns the bytes and
+// the song's title. The file is deleted before returning.
+func Whole(ctx context.Context, source string) ([]byte, string, error) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return nil, "", errors.New("give me a link or a song name")
+	}
+	bin, err := YTDLP(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	dir, err := os.MkdirTemp("", "drumbrain-ref-")
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	args := []string{
+		"--no-playlist", "--no-progress", "--quiet", "--no-warnings",
+		"--format", "bestaudio/best",
+		"--max-filesize", fmt.Sprint(MaxWholeBytes),
+		"--paths", dir, "--output", "song.%(ext)s",
+		"--print", "after_move:title", "--no-simulate",
+		"--", Target(source),
+	}
+	out, err := runYTDLP(ctx, bin, args)
+	if err != nil {
+		return nil, "", err
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "song.*"))
+	for _, f := range files {
+		if strings.HasSuffix(f, ".part") || strings.HasSuffix(f, ".ytdl") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, "", err
+		}
+		return b, lastLine(out), nil
+	}
+	if os.Getenv("DRUMBRAIN_DEBUG") != "" {
+		log.Printf("yt-dlp %q gave no audio: stdout %q", args, out)
+	}
+	return nil, "", errors.New("I couldn't find that song (or it's longer than a normal song); try a direct link")
+}
+
+// runYTDLP runs yt-dlp and turns its errors into a short plain message.
+func runYTDLP(ctx context.Context, bin string, args []string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
+	hideWindow(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, "", errors.New("downloading that song took too long; try again or use a song file")
+			return "", errors.New("downloading that song took too long; try again or use a song file")
 		}
 		msg := strings.TrimSpace(errb.String())
 		if i := strings.LastIndex(msg, "ERROR:"); i >= 0 {
@@ -119,24 +205,17 @@ func Section(ctx context.Context, source string, start, end float64) (*audio.Cli
 		if len(msg) > 300 {
 			msg = msg[:300] + "…"
 		}
-		return nil, "", fmt.Errorf("I couldn't get that song (%s)", msg)
+		return "", fmt.Errorf("I couldn't get that song (%s)", msg)
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*.wav"))
-	if len(files) == 0 {
-		if os.Getenv("DRUMBRAIN_DEBUG") != "" {
-			log.Printf("yt-dlp %q gave no audio: stdout %q stderr %q", args, out.String(), errb.String())
-		}
-		return nil, "", errors.New("I couldn't find that song; try a direct link")
+	return out.String(), nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		s = strings.TrimSpace(s[i+1:])
 	}
-	clip, err := audio.Load(files[0])
-	if err != nil {
-		return nil, "", err
-	}
-	title := strings.TrimSpace(out.String())
-	if i := strings.LastIndex(title, "\n"); i >= 0 {
-		title = strings.TrimSpace(title[i+1:])
-	}
-	return clip, title, nil
+	return s
 }
 
 var clockRE = regexp.MustCompile(`\b(\d{1,2}:\d{2}(?:\.\d+)?|\d{1,2}:\d{2}:\d{2})\b`)

@@ -51,6 +51,19 @@ type Reply struct {
 	Warnings    []string `json:"warnings,omitempty"`
 	Take        *Take    `json:"take,omitempty"`
 	UsedModel   bool     `json:"used_model"`
+	// Listen asks the GUI to decode a downloaded song and send the chosen
+	// part back for analysis (see ListenTo).
+	Listen *Listen `json:"listen,omitempty"`
+}
+
+// Listen is a downloaded song waiting for the browser: it fetches the audio
+// from /api/fetched?id=ID, decodes it, and posts Start..End to
+// /api/reference?fetched=ID.
+type Listen struct {
+	ID    string  `json:"id"`
+	Title string  `json:"title"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
 }
 
 // Session is safe for concurrent use.
@@ -73,9 +86,15 @@ type Session struct {
 	lastCheck time.Time
 	// Fetch downloads part of a song when the user asks for one by link or
 	// name (nil = yt-dlp). pendingRef is a song waiting for its start/end times.
-	Fetch      fetch.Fetcher `json:"-"`
-	pendingRef string
-	lastSong   string // the last song asked about, for "0:30 to 1:00 of that song"
+	Fetch fetch.Fetcher `json:"-"`
+	// BrowserDecode (the desktop GUI) lets songs be pulled without ffmpeg:
+	// Whole downloads the audio and the browser decodes it (Reply.Listen).
+	// Download replaces fetch.Whole in tests.
+	BrowserDecode bool                                                             `json:"-"`
+	Download      func(ctx context.Context, source string) ([]byte, string, error) `json:"-"`
+	fetched       *fetchedSong
+	pendingRef    string
+	lastSong      string // the last song asked about, for "0:30 to 1:00 of that song"
 }
 
 // New creates a session that saves takes in dir. model may be nil to run
@@ -88,6 +107,47 @@ func New(dir string, model *llm.Client) (*Session, error) {
 		}
 	}
 	return &Session{Spec: spec.Default(), Dir: dir, model: model}, nil
+}
+
+// SetModel switches to another model on the same server (after the AI
+// setup panel downloads one). It does nothing when the model is turned off.
+func (s *Session) SetModel(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.model == nil || name == "" {
+		return
+	}
+	cfg := s.model.Config()
+	cfg.Model = name
+	s.model = llm.New(cfg)
+	s.lastCheck = time.Time{}
+}
+
+// RecheckModel forgets the cached model status (Ollama just started, say).
+func (s *Session) RecheckModel() {
+	s.mu.Lock()
+	s.lastCheck = time.Time{}
+	s.mu.Unlock()
+}
+
+// ModelName is the model in use ("" when turned off).
+func (s *Session) ModelName() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.model == nil {
+		return ""
+	}
+	return s.model.Config().Model
+}
+
+// ModelURL is the model server's address ("" when turned off).
+func (s *Session) ModelURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.model == nil {
+		return ""
+	}
+	return s.model.Config().BaseURL
 }
 
 // ModelStatus reports whether the language model can be used (cached briefly).
@@ -521,7 +581,10 @@ func (s *Session) loadReferenceLocked(ref *reference.Result) *Reply {
 		changes, _ = json.Marshal(c)
 	}
 	var alts []Chip
-	for _, m := range ref.Matches[1:] {
+	for i, m := range ref.Matches {
+		if i == 0 {
+			continue // the one being applied
+		}
 		alts = append(alts, styleChip(m.StyleID, m.Tempo, "another close match"))
 	}
 	// The description promises "I'll start from my X groove", so do it.

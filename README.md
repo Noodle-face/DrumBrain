@@ -18,7 +18,14 @@ It's meant for getting **ideas and a solid starting point** quickly, not for alb
 
 ### 1. Get DrumBrain
 
-Build from source (needs [Go](https://go.dev/dl/) 1.22 or newer):
+Download it from the [releases page](https://github.com/Noodle-face/DrumBrain/releases):
+
+- **Windows**: `DrumBrain-Setup-windows-amd64.exe`. It installs for you only (no admin rights) and adds Start menu and desktop shortcuts. Windows may warn that the installer is from an unknown publisher (it isn't code-signed yet): choose *More info → Run anyway*.
+- **Linux**: `drumbrain-linux-amd64.tar.gz` (or `arm64`). Unpack it and run `./install.sh` to add DrumBrain to your app menu, or just run `./drumbrain`.
+
+Everything it needs is included: the app and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for pulling in songs by link or name (DrumBrain keeps yt-dlp up to date itself). No ffmpeg needed. When a new version is out, DrumBrain asks whether to install it (one small check with GitHub when it starts; `-no-update-check` turns it off).
+
+Or build from source (needs [Go](https://go.dev/dl/) 1.22 or newer):
 
 ```sh
 git clone https://github.com/Noodle-face/DrumBrain
@@ -26,9 +33,11 @@ cd DrumBrain
 go build -o drumbrain ./cmd/drumbrain      # Windows: go build -o drumbrain.exe ./cmd/drumbrain
 ```
 
-`make dist` builds static binaries for Linux, Windows and macOS into `dist/`. Pushing a `v*` tag makes GitHub Actions attach them to a release.
+`make dist` builds plain binaries for Linux, Windows and macOS into `dist/`; `make release` builds the release packages (see Development).
 
-### 2. (Optional, recommended) Install the free AI model
+### 2. (Optional, recommended) Set up the free AI model
+
+In the app, open the menu (☰) and choose **Set up the AI…** (it also offers itself the first time). It installs [Ollama](https://ollama.com) with Ollama's official installer (on Linux it asks for your password), then downloads a model with a progress bar: `qwen2.5:7b` (4.7 GB, best) or `qwen2.5:3b` (1.9 GB, for slower computers). By hand:
 
 ```sh
 # Install Ollama from https://ollama.com (Linux, Windows, macOS), then:
@@ -86,7 +95,7 @@ The chat panel can be made wider or hidden with ◂ ▸, and *Clear chat* starts
 
 **Follow my timing.** If you recorded without a click, turn this on. The MIDI then gets a tempo map that speeds up and slows down with your playing, and starts with one empty count-in bar so it lines up with your recording when both start at zero in your DAW.
 
-**Reference song** (🎧). Load a song you own, pick a section, and press *Analyze*. DrumBrain measures the tempo, whether the snare is on 2 and 4 or half-time, how busy the kick is, straight vs. triplet feel and the cymbal rate. It then starts from its closest *library* groove. It keeps only averages, never the notes, so the result is your own part with a similar feel. Instead of a file you can paste a link (YouTube and most other sites) or type `Artist - Song title`, or just say it in the chat: `pull in Hypocrisy - Roswell 47 from 1:32 to 1:50`. DrumBrain then downloads only that part with [yt-dlp](https://github.com/yt-dlp/yt-dlp), a free program you install yourself (`pip install yt-dlp`, `winget install yt-dlp` or your package manager; it also needs ffmpeg). It deletes the audio once it has measured the feel. DrumBrain only goes online when you ask it to. Dense real mixes are harder than clean demos, so treat the match as a starting guess and use the alternatives it offers.
+**Reference song** (🎧). Load a song you own, pick a section, and press *Analyze*. DrumBrain measures the tempo, whether the snare is on 2 and 4 or half-time, how busy the kick is, straight vs. triplet feel and the cymbal rate. It then starts from its closest *library* groove. It keeps only averages, never the notes, so the result is your own part with a similar feel. Instead of a file you can paste a link (YouTube and most other sites) or type `Artist - Song title`, or just say it in the chat: `pull in Hypocrisy - Roswell 47 from 1:32 to 1:50`. DrumBrain then downloads the song's audio with [yt-dlp](https://github.com/yt-dlp/yt-dlp) (included with the downloads; if you built DrumBrain yourself, install it with `pip install yt-dlp` or your package manager), your browser decodes it, and DrumBrain measures the part you picked. It deletes the audio once it has measured the feel. DrumBrain only goes online when you ask it to. Dense real mixes are harder than clean demos, so treat the match as a starting guess and use the alternatives it offers.
 
 ## Command line
 
@@ -96,7 +105,7 @@ drumbrain gen "d-beat at 180" -o dbeat.mid       # one-shot
 drumbrain gen -riff riff.wav "heavier, kick follows my riff" -o drums.mid -preview mix.wav
 drumbrain analyze riff.wav                       # tempo, feel, bar-by-bar attacks, groove ideas
 drumbrain reference song.wav 1:32 1:50           # borrow a feel
-drumbrain reference "Artist - Title" 1:32 1:50   # ...or from a link / song name (needs yt-dlp)
+drumbrain reference "Artist - Title" 1:32 1:50   # ...or from a link / song name (in the terminal: needs yt-dlp and ffmpeg)
 drumbrain styles                                 # list the grooves
 ```
 
@@ -143,6 +152,8 @@ your words ──► local LLM ─► JSON settings patch ─► validate ──
 - `internal/session`: the conversation, suggestions, phrase parser, takes and ratings
 - `internal/reference`: matching a song section's feel to the library
 - `internal/server`: the local web GUI (embedded HTML/JS; playback uses a sampled drum kit, with a WebAudio synth as a fallback)
+- `internal/fetch`: pulling in a song you asked for, through yt-dlp
+- `internal/desktop`, `internal/aisetup`, `internal/update`: the installed app's AI setup panel and updates
 - `cmd/drumbrain`: the command line
 
 ## Limitations
@@ -162,7 +173,12 @@ Drum maps for specific plugins · smarter downbeat detection · a native window 
 make test    # go vet + all tests (synthetic riffs with tempo drift, reference mixes, MIDI round trips, AI protocol with a mock server)
 make build
 make web     # static web version in docs/ (commit docs/ after GUI changes so the site stays current)
+make release # release packages in dist/ (needs makensis: apt install nsis)
 ```
+
+**Making a release**: push a tag like `v0.2.0` (`git tag v0.2.0 && git push --tags`). CI tests it, runs `scripts/release.sh` (Windows installer, Linux packages with yt-dlp bundled, macOS binaries, the bundled yt-dlp's source) and publishes a GitHub release. Installed copies see it the next time they start and offer to update; the release text on GitHub is what the update pop-up shows under "what's new", so edit it there. To try the packages without releasing, run the *package* workflow on the Actions page and download its artifact.
+
+The bundled yt-dlp program is GPLv3+ as a whole (its own code is public domain, but the ready-made program includes GPL parts). DrumBrain only runs it as a separate program, so DrumBrain stays MIT; the packages include the licenses (`THIRD-PARTY.txt`) and each release carries the matching yt-dlp source.
 
 MIT licensed.
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DrumBrain
+GenericName=Drum part writer
+Comment=Drum MIDI from your riffs and plain-English requests
+Exec=@EXEC@
+Icon=drumbrain
+Terminal=false
+Categories=AudioVideo;Audio;Music;

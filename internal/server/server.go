@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Noodle-face/drumbrain/internal/audio"
@@ -39,7 +40,23 @@ type Server struct {
 	// NoSongLinks is set by the web version, which can't run yt-dlp: song
 	// links in chat get a plain-English answer instead of a download.
 	NoSongLinks bool
-	mux         *http.ServeMux
+	// Desktop marks the desktop app (AI setup panel and update checks are
+	// registered on it with Handle by internal/desktop).
+	Desktop bool
+	mux     *http.ServeMux
+	addrMu  sync.Mutex
+	addr    string
+}
+
+// Handle adds an endpoint (used by internal/desktop). It goes through the
+// same localhost and same-origin checks as everything else.
+func (srv *Server) Handle(pattern string, h http.HandlerFunc) { srv.mux.HandleFunc(pattern, h) }
+
+// Addr is the address Run listens on (e.g. 127.0.0.1:41234), once it does.
+func (srv *Server) Addr() string {
+	srv.addrMu.Lock()
+	defer srv.addrMu.Unlock()
+	return srv.addr
 }
 
 // NoSongLinksText answers song links in the web version.
@@ -63,6 +80,7 @@ func New(s *session.Session, model, version string) *Server {
 	srv.mux.HandleFunc("/api/riff/clear", srv.riffClear)
 	srv.mux.HandleFunc("/api/reference", srv.reference)
 	srv.mux.HandleFunc("/api/reference/link", srv.referenceLink)
+	srv.mux.HandleFunc("/api/fetched", srv.fetchedSong)
 	srv.mux.HandleFunc("/api/rate", srv.rate)
 	srv.mux.HandleFunc("/api/revert", srv.revert)
 	srv.mux.HandleFunc("/api/undo", srv.undo)
@@ -101,6 +119,9 @@ func (srv *Server) Run(ctx context.Context, addr string, openBrowser bool) error
 		return err
 	}
 	url := "http://" + ln.Addr().String() + "/"
+	srv.addrMu.Lock()
+	srv.addr = ln.Addr().String()
+	srv.addrMu.Unlock()
 	log.Printf("DrumBrain is running at %s (press Ctrl+C to quit)", url)
 	if openBrowser {
 		go func() {
@@ -253,6 +274,7 @@ type stateView struct {
 	Options     map[string][]string   `json:"options"`
 	Suggestions []session.Chip        `json:"suggestions"`
 	Dir         string                `json:"dir"`
+	Desktop     bool                  `json:"desktop"`
 }
 
 func (srv *Server) buildState(ctx context.Context) (*stateView, error) {
@@ -261,7 +283,7 @@ func (srv *Server) buildState(ctx context.Context) (*stateView, error) {
 		return nil, err
 	}
 	ok, note := srv.S.ModelStatus(ctx)
-	st := &stateView{Version: srv.Version, Current: viewTake(cur), Model: map[string]any{"ok": ok, "note": note, "name": srv.Model}}
+	st := &stateView{Version: srv.Version, Current: viewTake(cur), Model: map[string]any{"ok": ok, "note": note, "name": srv.S.ModelName()}, Desktop: srv.Desktop}
 	srv.S.View(func(s *session.Session) {
 		st.Spec = s.Spec
 		st.Riff = s.Riff
@@ -461,12 +483,36 @@ func (srv *Server) reference(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
-	res, err := reference.Analyze(clip, floatParam(r, "start"), floatParam(r, "end"), floatParam(r, "tempo"))
+	var res *reference.Result
+	if r.URL.Query().Has("offset") {
+		// A part already cut from a song (a downloaded song the browser
+		// decoded): offset is where it starts in the song, for the description.
+		res, err = reference.AnalyzeSection(clip, floatParam(r, "offset"), floatParam(r, "tempo"))
+	} else {
+		res, err = reference.Analyze(clip, floatParam(r, "start"), floatParam(r, "end"), floatParam(r, "tempo"))
+	}
 	if err != nil {
 		jsonErr(w, err, http.StatusBadRequest)
 		return
 	}
+	if id := r.URL.Query().Get("fetched"); id != "" {
+		srv.respond(w, r, srv.S.ListenTo(id, res), nil)
+		return
+	}
 	srv.respond(w, r, srv.S.LoadReference(res), nil)
+}
+
+// fetchedSong hands a song the user asked for (downloaded by yt-dlp) to the
+// browser, which decodes it: the desktop app needs no ffmpeg that way.
+func (srv *Server) fetchedSong(w http.ResponseWriter, r *http.Request) {
+	data, ok := srv.S.Fetched(r.URL.Query().Get("id"))
+	if !ok {
+		jsonErr(w, errors.New("that song is no longer here; ask for it again"), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
 }
 
 // referenceLink pulls part of a song from a link or a song name (through

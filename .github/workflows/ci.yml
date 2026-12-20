@@ -33,7 +33,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
-      - run: make dist VERSION=${GITHUB_REF_NAME}
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - run: VERSION=${GITHUB_REF_NAME} scripts/release.sh
+      # The release text is what DrumBrain's update pop-up shows under
+      # "what's new": edit it on GitHub after the release is made.
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          generate_release_notes: true

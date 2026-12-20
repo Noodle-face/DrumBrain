@@ -31,16 +31,16 @@ type Spec struct {
 type Section struct {
 	Name       string            `json:"name"`
 	Bars       int               `json:"bars"`
-	Style      string            `json:"style"`       // a style id from the library
-	Intensity  float64           `json:"intensity"`   // 0..1: dynamics and busyness
-	Kick       string            `json:"kick"`        // "style" or a kick mode
-	Snare      string            `json:"snare"`       // "style" or a snare mode
-	Cymbal     string            `json:"cymbal"`      // "style" or a voice that keeps time
-	CymbalRate string            `json:"cymbal_rate"` // "style", quarter, 8th, 16th, triplet, offbeat
-	CrashOn    []float64         `json:"crash_on"`    // beats (1-based) that get a crash
-	CrashEvery int               `json:"crash_every"` // bars between those crashes; 0 = first bar only
+	Style      string            `json:"style"`                // a style id from the library
+	Intensity  float64           `json:"intensity"`            // 0..1: dynamics and busyness
+	Kick       string            `json:"kick"`                 // "style" or a kick mode
+	Snare      string            `json:"snare"`                // "style" or a snare mode
+	Cymbal     string            `json:"cymbal"`               // "style" or a voice that keeps time
+	CymbalRate string            `json:"cymbal_rate"`          // "style", quarter, 8th, 16th, triplet, offbeat
+	CrashOn    []float64         `json:"crash_on"`             // beats (1-based) that get a crash
+	CrashEvery int               `json:"crash_every"`          // bars between those crashes; 0 = first bar only
 	NoCrashes  bool              `json:"no_crashes,omitempty"` // no phrase crashes at all (the "Crashes" switch off)
-	Ghosts     float64           `json:"ghosts"`      // 0..1 extra soft snare notes
+	Ghosts     float64           `json:"ghosts"`               // 0..1 extra soft snare notes
 	Fill       Fill              `json:"fill"`
 	Patterns   map[string]string `json:"patterns,omitempty"` // exact per-voice grids, e.g. "kick": "x..x..x."
 	Edits      []Edit            `json:"edits,omitempty"`    // hits the user clicked in the grid, laid over everything else

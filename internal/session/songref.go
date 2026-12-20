@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Noodle-face/drumbrain/internal/fetch"
 	"github.com/Noodle-face/drumbrain/internal/reference"
@@ -132,6 +134,9 @@ func (s *Session) ReferenceFromSource(ctx context.Context, source string, start,
 }
 
 func (s *Session) referenceFromSourceLocked(ctx context.Context, source string, start, end float64) (*Reply, error) {
+	if s.Fetch == nil && s.BrowserDecode && (s.Download != nil || !fetch.HaveFFmpeg()) {
+		return s.downloadForBrowserLocked(ctx, source, start, end)
+	}
 	get := s.Fetch
 	if get == nil {
 		get = fetch.Section
@@ -175,4 +180,65 @@ func (s *Session) riffProblems(sp *spec.Spec, fix bool) []string {
 		}
 	}
 	return p
+}
+
+// fetchedSong is a downloaded song waiting for the browser to decode it.
+type fetchedSong struct {
+	id    string
+	data  []byte
+	title string
+	at    time.Time
+}
+
+// downloadForBrowserLocked downloads the whole song (no ffmpeg needed) and
+// hands it to the GUI to decode; the GUI sends the chosen part back to
+// ListenTo, which borrows its feel. Only the latest song is kept.
+func (s *Session) downloadForBrowserLocked(ctx context.Context, source string, start, end float64) (*Reply, error) {
+	get := s.Download
+	if get == nil {
+		get = fetch.Whole
+	}
+	data, title, err := get(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	s.fetched = &fetchedSong{id: strconv.FormatInt(time.Now().UnixNano(), 36), data: data, title: title, at: time.Now()}
+	s.pendingRef = ""
+	what := "the song"
+	if title != "" {
+		what = fmt.Sprintf("%q", title)
+	}
+	return &Reply{
+		Text:   fmt.Sprintf("Got %s. Listening to %s–%s…", what, clock(start), clock(end)),
+		Listen: &Listen{ID: s.fetched.id, Title: title, Start: start, End: end},
+	}, nil
+}
+
+// Fetched returns a downloaded song's audio for the GUI to decode.
+func (s *Session) Fetched(id string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetched == nil || s.fetched.id != id || time.Since(s.fetched.at) > 30*time.Minute {
+		return nil, false
+	}
+	return s.fetched.data, true
+}
+
+// ListenTo finishes a download the browser decoded: it borrows the feel of
+// the analysed part (res) and forgets the audio.
+func (s *Session) ListenTo(id string, res *reference.Result) *Reply {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetched != nil && s.fetched.id == id {
+		if s.fetched.title != "" {
+			res.Description = fmt.Sprintf("I listened to %q. %s", s.fetched.title, res.Description)
+		}
+		s.fetched = nil
+	}
+	return s.loadReferenceLocked(res)
+}
+
+func clock(sec float64) string {
+	m := int(sec) / 60
+	return fmt.Sprintf("%d:%02d", m, int(sec)-m*60)
 }

@@ -1,0 +1,29 @@
+Third-party software and content included with DrumBrain
+=========================================================
+
+DrumBrain itself is MIT licensed (LICENSE.txt). It includes:
+
+yt-dlp (separate program: yt-dlp / yt-dlp.exe)
+  https://github.com/yt-dlp/yt-dlp
+  yt-dlp's own code is released under the Unlicense (public domain), but the
+  ready-to-run program included here bundles other projects' code, including
+  GPLv3+ code, so the program as a whole is licensed under the GNU General
+  Public License version 3 or later (GPL-3.0.txt). See
+  yt-dlp-THIRD_PARTY_LICENSES.txt for every component and its license.
+  DrumBrain runs it as a separate program; that doesn't change DrumBrain's
+  own license.
+  Source code: the yt-dlp source for the version included is attached to the
+  same DrumBrain release (yt-dlp-source-<version>.tar.gz), and is also at
+  https://github.com/yt-dlp/yt-dlp/releases. DrumBrain updates its copy of
+  yt-dlp from there.
+
+Big Rusty Drums by Karoryfer Samples (drum sounds used for playback)
+  https://github.com/sfzinstruments/karoryfer.big-rusty-drums
+  CC0 1.0 (public domain). A small selection of its samples, mixed down and
+  shortened, is built into DrumBrain.
+
+Barlow Condensed font (headings and labels in the app)
+  https://github.com/jpt/barlow
+  Copyright 2017 The Barlow Project Authors. SIL Open Font License 1.1
+  (the full text is built into DrumBrain and served as fonts/OFL.txt).
+  A subset of the SemiBold and Bold weights is included.
